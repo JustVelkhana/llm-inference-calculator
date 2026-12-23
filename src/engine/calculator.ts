@@ -515,38 +515,43 @@ export function calculateInference(
     }
   }
 
-  // Helpful AI Infra engineering warnings
-  const warnings: string[] = [];
+  // Helpful AI Infra engineering warnings (bilingual)
+  const warnings: { zh: string; en: string }[] = [];
   if (isOOM) {
-    warnings.push(
-      `OOM: Single-GPU VRAM (${totalUsedPerGpuGB.toFixed(1)} GB) exceeds ${hw.vramGB} GB limit by ${(totalUsedPerGpuGB - hw.vramGB).toFixed(1)} GB.`
-    );
+    warnings.push({
+      zh: `显存溢出 (OOM)：单卡需求 ${totalUsedPerGpuGB.toFixed(1)} GB，超出 ${hw.vramGB} GB 上限 ${(totalUsedPerGpuGB - hw.vramGB).toFixed(1)} GB。建议增大 TP/PP/EP、开启量化或降低 Batch/序列长度。`,
+      en: `OOM: Single-GPU VRAM (${totalUsedPerGpuGB.toFixed(1)} GB) exceeds ${hw.vramGB} GB limit by ${(totalUsedPerGpuGB - hw.vramGB).toFixed(1)} GB. Increase TP/PP/EP, quantize weights/KV, or reduce batch/context.`,
+    });
   }
   if (model.attentionType === 'gqa' && tp > model.numKeyValueHeads) {
-    warnings.push(
-      `TP (${tp}) > KV Heads (${model.numKeyValueHeads}): KV cache is replicated across ${Math.ceil(tp / model.numKeyValueHeads)}x ranks per KV head.`
-    );
+    warnings.push({
+      zh: `TP (${tp}) > KV 头数 (${model.numKeyValueHeads})：每个 KV 头会在 ${Math.ceil(tp / model.numKeyValueHeads)} 张卡上冗余复制，单卡 KV Cache 不再随 TP 线性减少。`,
+      en: `TP (${tp}) > KV Heads (${model.numKeyValueHeads}): KV cache is replicated across ${Math.ceil(tp / model.numKeyValueHeads)}x ranks per KV head.`,
+    });
   }
   if (model.attentionType === 'mla' && tp > 1 && !workload.mlaDpAttention) {
-    warnings.push(
-      `MLA with TP=${tp} without DP-Attention replicates compressed KV cache on every TP rank.`
-    );
+    warnings.push({
+      zh: `MLA 在 TP=${tp} 且未开启 DP-Attention 时，压缩后的潜在 KV 向量会在每张 TP 卡上完整复制一份。`,
+      en: `MLA with TP=${tp} without DP-Attention replicates compressed KV cache on every TP rank.`,
+    });
   }
   if (
     hw.id === 'a100-80g-sxm' &&
     (workload.weightPrecision === 'fp8' || workload.computePrecision === 'fp8')
   ) {
-    warnings.push(
-      `A100 lacks native FP8 Tensor Cores; FP8 weights are dequantized to BF16/FP16 for compute (W8A16).`
-    );
+    warnings.push({
+      zh: `A100 不具备原生 FP8 Tensor Core，FP8 权重需反量化为 BF16/FP16 计算（等效 W8A16）。`,
+      en: `A100 lacks native FP8 Tensor Cores; FP8 weights are dequantized to BF16/FP16 for compute (W8A16).`,
+    });
   }
   if (
     (workload.weightPrecision === 'int4' || workload.weightPrecision === 'fp4') &&
     workload.computePrecision === 'bf16'
   ) {
-    warnings.push(
-      `W4A16 mode active: reading 4-bit weights halves HBM weight traffic while computing in BF16 Tensor Cores.`
-    );
+    warnings.push({
+      zh: `当前处于 W4A16 模式：HBM 权重读取流量降低至 ~1/4，同时在 BF16 Tensor Core 上执行矩阵乘法，大幅加速小 Batch Decode。`,
+      en: `W4A16 mode active: reading 4-bit weights slashes HBM weight traffic while computing in BF16 Tensor Cores.`,
+    });
   }
 
   return {

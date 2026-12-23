@@ -2,8 +2,8 @@ export type Lang = 'zh' | 'en';
 
 export const TEXT = {
   zh: {
-    title: 'LLM Infra Calc',
-    subtitle: 'AI 推理显存、KV Cache 与算力/访存瓶颈计算器',
+    title: 'LLM 推理优化计算器',
+    subtitle: 'AI Infra 显存、KV Cache 与算力/访存瓶颈（Roofline）分析工具',
     shareLink: '复制分享链接',
     copied: '已复制!',
     scenarios: '典型场景一键加载',
@@ -104,8 +104,8 @@ export const TEXT = {
     gpusUnit: '卡',
   },
   en: {
-    title: 'LLM Infra Calc',
-    subtitle: 'AI Inference VRAM, KV Cache & Compute/Memory Bottleneck Calculator',
+    title: 'LLM Inference Optimizer Calc',
+    subtitle: 'AI Infra VRAM, KV Cache & Compute/Memory Bottleneck (Roofline) Analyzer',
     shareLink: 'Copy Share Link',
     copied: 'Copied!',
     scenarios: 'Quick Scenarios',

@@ -149,7 +149,7 @@ export interface CalculationResult {
   criticalBatchSize: number;
   decodeContextLen: number;
   totalSeqLen: number;
-  warnings: string[];
+  warnings: { zh: string; en: string }[];
 }
 
 export interface BatchSweepPoint {

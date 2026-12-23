@@ -40,6 +40,7 @@ function loadInitialState(): {
   hw: HardwareSpec;
   model: ModelSpec;
   workload: WorkloadConfig;
+  lang: Lang;
 } {
   const defaultHw = HARDWARE_PRESETS[0];
   const defaultModel = MODEL_PRESETS[0];
@@ -47,6 +48,8 @@ function loadInitialState(): {
     const params = new URLSearchParams(window.location.search);
     const hwId = params.get('hw');
     const modelId = params.get('model');
+    const langParam = params.get('lang');
+    const lang: Lang = langParam === 'en' ? 'en' : 'zh';
     const hw = HARDWARE_PRESETS.find((h) => h.id === hwId) ?? defaultHw;
     const model = MODEL_PRESETS.find((m) => m.id === modelId) ?? defaultModel;
     const workload: WorkloadConfig = {
@@ -61,15 +64,20 @@ function loadInitialState(): {
       ...(params.get('kvp') ? { kvPrecision: params.get('kvp') as WorkloadConfig['kvPrecision'] } : {}),
       ...(params.get('cp') ? { computePrecision: params.get('cp') as WorkloadConfig['computePrecision'] } : {}),
     };
-    return { hw: { ...hw }, model: { ...model }, workload };
+    return { hw: { ...hw }, model: { ...model }, workload, lang };
   } catch {
-    return { hw: { ...defaultHw }, model: { ...defaultModel }, workload: { ...DEFAULT_WORKLOAD } };
+    return {
+      hw: { ...defaultHw },
+      model: { ...defaultModel },
+      workload: { ...DEFAULT_WORKLOAD },
+      lang: 'zh',
+    };
   }
 }
 
 export default function App() {
   const initial = useMemo(() => loadInitialState(), []);
-  const [lang, setLang] = useState<Lang>('zh');
+  const [lang, setLang] = useState<Lang>(initial.lang);
   const [hw, setHw] = useState<HardwareSpec>(initial.hw);
   const [model, setModel] = useState<ModelSpec>(initial.model);
   const [workload, setWorkload] = useState<WorkloadConfig>(initial.workload);
@@ -113,6 +121,7 @@ export default function App() {
     url.searchParams.set('wp', workload.weightPrecision);
     url.searchParams.set('kvp', workload.kvPrecision);
     url.searchParams.set('cp', workload.computePrecision);
+    url.searchParams.set('lang', lang);
     window.history.replaceState({}, '', url.toString());
     navigator.clipboard?.writeText(url.toString());
     setCopied(true);
@@ -159,7 +168,7 @@ export default function App() {
               {lang === 'zh' ? 'EN' : '中文'}
             </button>
             <a
-              href="https://github.com/JustVelkhana/llm-infra-calc"
+              href="https://github.com/JustVelkhana/llm-inference-optimizer-calc"
               target="_blank"
               rel="noreferrer"
               className="flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-300 transition hover:border-slate-700 hover:text-white"
@@ -323,7 +332,7 @@ export default function App() {
                 </div>
                 <ul className="space-y-0.5 text-xs text-amber-100/90">
                   {result.warnings.map((w, i) => (
-                    <li key={i}>• {w}</li>
+                    <li key={i}>• {w[lang]}</li>
                   ))}
                 </ul>
               </div>
