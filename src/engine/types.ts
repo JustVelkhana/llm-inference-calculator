@@ -183,6 +183,7 @@ export interface SeqSweepPoint {
 
 export interface QuickScenario {
   id: string;
+  group: 'cluster' | 'local';
   labelZh: string;
   labelEn: string;
   descZh: string;

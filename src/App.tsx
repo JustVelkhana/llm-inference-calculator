@@ -185,20 +185,40 @@ export default function App() {
       </header>
 
       <main className="mx-auto max-w-[1360px] px-5 py-5">
-        {/* Quick Scenarios */}
-        <div className="mb-5 flex flex-wrap items-center gap-1.5">
-          <span className="mr-1 text-xs text-slate-400">{t.scenarios}:</span>
-          {QUICK_SCENARIOS.map((sc) => (
-            <button
-              key={sc.id}
-              type="button"
-              onClick={() => applyScenario(sc)}
-              title={lang === 'zh' ? sc.descZh : sc.descEn}
-              className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs text-slate-600 transition hover:border-blue-300 hover:bg-blue-50/50 hover:text-blue-700"
-            >
-              {lang === 'zh' ? sc.labelZh : sc.labelEn}
-            </button>
-          ))}
+        {/* Quick Scenarios (2 clean rows: Cluster / Data Center + Single-GPU Local Quantized) */}
+        <div className="mb-5 space-y-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="w-24 shrink-0 text-xs text-slate-400">
+              {lang === 'zh' ? '集群典型场景:' : 'Data Center:'}
+            </span>
+            {QUICK_SCENARIOS.filter((s) => s.group === 'cluster').map((sc) => (
+              <button
+                key={sc.id}
+                type="button"
+                onClick={() => applyScenario(sc)}
+                title={lang === 'zh' ? sc.descZh : sc.descEn}
+                className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs text-slate-600 transition hover:border-blue-300 hover:bg-blue-50/50 hover:text-blue-700"
+              >
+                {lang === 'zh' ? sc.labelZh : sc.labelEn}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="w-24 shrink-0 text-xs text-slate-400">
+              {lang === 'zh' ? '单卡量化场景:' : 'Single-GPU:'}
+            </span>
+            {QUICK_SCENARIOS.filter((s) => s.group === 'local').map((sc) => (
+              <button
+                key={sc.id}
+                type="button"
+                onClick={() => applyScenario(sc)}
+                title={lang === 'zh' ? sc.descZh : sc.descEn}
+                className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs text-slate-600 transition hover:border-blue-300 hover:bg-blue-50/50 hover:text-blue-700"
+              >
+                {lang === 'zh' ? sc.labelZh : sc.labelEn}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
