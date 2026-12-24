@@ -31,8 +31,9 @@ import {
 } from './components/BottleneckPanel';
 import { SweepChart } from './components/SweepChart';
 import { FormulaInspector } from './components/FormulaInspector';
+import { SlaPdPlanner } from './components/SlaPdPlanner';
 
-type AnalysisTab = 'roofline' | 'phases' | 'sweep' | 'formulas';
+type AnalysisTab = 'roofline' | 'phases' | 'sweep' | 'planner' | 'formulas';
 
 function loadInitialState(): {
   hw: HardwareSpec;
@@ -133,8 +134,14 @@ export default function App() {
     { id: 'roofline', label: lang === 'zh' ? 'Roofline 屋顶线' : 'Roofline' },
     { id: 'phases', label: lang === 'zh' ? 'Prefill / Decode 拆解' : 'Prefill vs Decode' },
     { id: 'sweep', label: lang === 'zh' ? 'Batch / 长度扫描' : 'Sensitivity Sweep' },
+    { id: 'planner', label: lang === 'zh' ? 'SLA 寻优 & PD 分离' : 'SLA & PD Planner' },
     { id: 'formulas', label: lang === 'zh' ? '计算公式' : 'Formulas' },
   ];
+
+  const handleApplyPlannerPatch = (patch: Partial<WorkloadConfig>) => {
+    setWorkload((prev) => ({ ...prev, ...patch }));
+    setActiveTab('roofline');
+  };
 
   return (
     <div className="min-h-screen bg-white text-slate-900">
@@ -367,6 +374,15 @@ export default function App() {
                     batchSweep={batchSweep}
                     seqSweep={seqSweep}
                     currentBatch={workload.batchSize}
+                    lang={lang}
+                  />
+                )}
+                {activeTab === 'planner' && (
+                  <SlaPdPlanner
+                    hw={hw}
+                    model={model}
+                    workload={workload}
+                    onApplyPlan={handleApplyPlannerPatch}
                     lang={lang}
                   />
                 )}

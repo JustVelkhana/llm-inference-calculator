@@ -15,6 +15,7 @@ A clean, interactive **VRAM, KV Cache, and Compute vs. Memory-Bandwidth Bottlene
 - **Bottleneck Classification**: Identifies **Weight-Read Bound**, **KV-Cache-Read Bound**, and **Compute-Bound** regimes for both Prefill and Decode, along with critical batch size `B*` and an interactive Roofline chart.
 - **VRAM & KV Cache Breakdown**: Supports MHA / GQA / DeepSeek MLA and MoE models, showing per-GPU & cluster memory, KV cache size, max batch/context fit, and OOM alerts.
 - **Built-in Presets + Full Customization**: Includes H100 / H200 / H20 / B200 / A100 / 4090 / 5090 / MI300X / Ascend 910B3 and Llama-3.1 / Qwen2.5 / Qwen3 / DeepSeek-V3 presets, with every parameter editable.
+- **SLA Inverse Optimizer & PD Disaggregation Planner**: Enter target QPS, max TTFT/TPOT, and GPUs per node to automatically search optimal parallelism & batch size, calculate **Prefill nodes, Decode nodes, and P:D ratio**, and compare against colocated deployment.
 - **Bilingual & Shareable**: Instant English/Chinese switch in the top bar and one-click shareable configuration URLs.
 
 ## How to Use
