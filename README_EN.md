@@ -1,47 +1,88 @@
+<div align="center">
+
 # LLM Inference Optimization Calculator
 
-<p align="center">
-  <a href="./README.md">简体中文</a> | <b>English</b>
-</p>
+**A clean, interactive AI Infra calculator for VRAM, KV Cache, Roofline Bottlenecks & PD Disaggregation Planning**
 
-<p align="center">
-  <a href="https://justvelkhana.github.io/llm-inference-calculator/?lang=en">🌐 Live Demo</a>
-</p>
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-GitHub%20Pages-2563eb?style=flat-square&logo=github)](https://justvelkhana.github.io/llm-inference-calculator/?lang=en)
+[![Deploy](https://img.shields.io/github/actions/workflow/status/JustVelkhana/llm-inference-calculator/deploy.yml?style=flat-square&label=Deploy)](https://github.com/JustVelkhana/llm-inference-calculator/actions)
+[![TypeScript](https://img.shields.io/badge/React%20%2B%20TypeScript-Vite-0f172a?style=flat-square)](https://github.com/JustVelkhana/llm-inference-calculator)
 
-A clean, interactive **VRAM, KV Cache, and Compute vs. Memory-Bandwidth Bottleneck** calculator for LLM inference. Enter your GPU, model, batch size, and sequence length to instantly see whether inference is limited by **reading weights**, **reading KV cache**, or **compute**.
+[简体中文](./README.md) · **English**
 
-## Key Features
+### [🌐 Open Live Demo](https://justvelkhana.github.io/llm-inference-calculator/?lang=en)
 
-- **Bottleneck Classification**: Identifies **Weight-Read Bound**, **KV-Cache-Read Bound**, and **Compute-Bound** regimes for both Prefill and Decode, along with critical batch size `B*` and an interactive Roofline chart.
-- **VRAM & KV Cache Breakdown**: Supports MHA / GQA / DeepSeek MLA and MoE models, showing per-GPU & cluster memory, KV cache size, max batch/context fit, and OOM alerts.
-- **Built-in Presets + Full Customization**: Includes H100 / H200 / H20 / B200 / A100 / 4090 / 5090 / MI300X / Ascend 910B3 and Llama-3.1 / Qwen2.5 / Qwen3 / DeepSeek-V3 presets, with every parameter editable.
-- **SLA Inverse Optimizer & PD Disaggregation Planner**: Enter target QPS, max TTFT/TPOT, and GPUs per node to automatically search optimal parallelism & batch size, calculate **Prefill nodes, Decode nodes, and P:D ratio**, and compare against colocated deployment.
-- **Bilingual & Shareable**: Instant English/Chinese switch in the top bar and one-click shareable configuration URLs.
+</div>
 
-## How to Use
+---
 
-### 1. Quick Start (3 Steps)
-1. **Pick a Scenario or Preset**: Click any preset chip at the top for an instant example, or select your **GPU**, **Parallelism (`TP / PP / EP`)**, and **Model** on the left sidebar.
-2. **Configure Workload**: Adjust **Batch Size**, **Input Length (`S_in`)**, **Output Length (`S_out`)**, and precision (`BF16`, `FP8`, `INT4` / `W4A16`).
-3. **Inspect Results**:
-   - The 4 top cards summarize **Decode Bottleneck**, **KV Cache Footprint**, **Per-GPU VRAM**, and **Throughput / Latency (`TPOT` / `TTFT`)**.
-   - Use the tabs below to switch between the **Roofline Chart**, **Prefill vs Decode Breakdown**, **Batch / Context Sensitivity Sweeps**, and **Calculation Details**.
+## ✨ Key Features
 
-### 2. Custom Hardware & Model Dimensions
-- Expand **Custom Hardware & MFU/MBU** to edit VRAM, HBM bandwidth, peak TFLOPS, or switch from theoretical peak to practical utilization (e.g., 60% MFU / 80% MBU).
-- Expand **Custom Dimensions** to edit layers, hidden size, GQA/MLA dimensions, and MoE expert counts.
+- **🔍 Bottleneck Verdict & Roofline**: Classifies **Weight-Read Bound**, **KV-Cache-Read Bound**, and **Compute-Bound** regimes with hardware Ridge Point, critical Decode batch size `B*`, and an interactive Roofline chart.
+- **📦 VRAM & KV Cache Breakdown**: Supports **MHA / GQA / DeepSeek MLA** and **sparse MoE** models, reporting per-GPU weights, KV cache, activations, max feasible batch size, and OOM alerts.
+- **🧭 SLA Inverse Optimizer & PD Disaggregation Planner**: Enter target QPS and TTFT / TPOT SLAs to automatically search optimal parallelism & batch size, compute **Prefill nodes, Decode nodes, and P:D ratio**, and compare against colocated serving.
+- **⚡ Curated Presets + Full Customization**: Built-in data center & consumer GPUs, 16 representative open-source LLMs, plus two rows of one-click scenarios covering both cluster serving and single-GPU `W4A16` local deployment.
+- **🌐 Bilingual & Shareable**: Instant English/Chinese toggle in the header and one-click shareable configuration URLs.
 
-### 3. Reading the Bottleneck & Optimization Tips
+---
 
-| Verdict | What It Means | Typical Optimizations |
+## 📖 How to Use
+
+### 1. Basic VRAM & Bottleneck Analysis (3 Steps)
+
+1. **Pick a Scenario or Hardware + Model**
+   - Click any preset chip under **Data Center** or **Single-GPU** at the top for an instant example;
+   - Or choose your **GPU**, **Parallelism (`TP / PP / EP`)**, and **Model** in the left sidebar.
+2. **Set Workload & Precision**
+   - Drag the **Batch Size** slider (click ticks to jump or type any integer directly), and enter **Input Length (`S_in`)**, **Output Length (`S_out`)**, and precision (`BF16`, `FP8`, `W4A16`).
+3. **Inspect Results & Charts**
+   - The 4 top cards highlight **Decode Bottleneck**, **KV Cache Memory**, **Per-GPU VRAM**, and **Throughput / Latency (`TPOT` / `TTFT`)**;
+   - Switch tabs below to inspect **Roofline**, **Prefill vs Decode Breakdown**, **Sensitivity Sweeps**, and **Formulas**.
+
+> 💡 **Custom Hardware & Dimensions**: Expand **Custom Hardware & MFU/MBU** to edit VRAM/bandwidth/TFLOPS or toggle practical utilization; expand **Custom Dimensions** to edit layers, hidden size, GQA/MLA, and MoE expert settings.
+
+---
+
+### 2. SLA Inverse Optimizer & PD Disaggregation Planner
+
+When you have production latency SLAs and traffic targets and want to answer **"How many GPUs and Prefill/Decode nodes do I need, and does PD disaggregation beat colocation?"**:
+
+1. **Select Baseline Setup**: Choose your target **GPU**, **Model**, typical **Input/Output lengths**, and **Precision** in the left sidebar.
+2. **Open the Planner & Enter Targets**: Switch to the **SLA & PD Planner** tab and enter:
+   - **Target QPS** (`req/s`, automatically converted to input/output tok/s)
+   - **Max TTFT** (`ms`) and **Max TPOT** (`ms`)
+   - **GPUs / Node** (`1 / 2 / 4 / 8`) and **KV RDMA Bandwidth** (default `50 GB/s`, ~400Gb IB/RoCE)
+3. **Compare PD Disaggregated vs. Colocated**:
+   - View the optimal **PD Disaggregated Plan** with **Prefill Pool** sizing (nodes, GPUs, optimal TP & batch, end-to-end TTFT incl. KV transfer), **Decode Pool** sizing (nodes, GPUs, max feasible batch, TPOT), and **P:D GPU Ratio**;
+   - Compare side-by-side against the optimal **Colocated Plan** (accounting for Chunked Prefill interference on Decode TPOT) to see the recommended mode and GPU savings. If targets are infeasible, the planner diagnoses the fastest achievable latency and suggests tuning steps.
+4. **One-Click Apply**: Click **Apply P**, **Apply D**, or **Apply** on any recommended plan or candidate row to load its topology & batch size directly back into the main Roofline & VRAM calculator.
+
+---
+
+## 🎯 Bottleneck Cheat Sheet
+
+| Verdict | What It Means | Common Optimizations |
 | :--- | :--- | :--- |
-| **Weight-Read Bound** | Typical small-batch Decode; Tensor Cores are idle waiting on weight reads | Increase batch size, quantize weights (`FP8` / `W4A16`), use higher-HBM-bandwidth GPUs |
-| **KV-Cache-Read Bound** | Long context or high concurrency; KV reads dominate HBM traffic | Enable KV cache quantization (`FP8` / `INT8`), use GQA/MLA models, enable prefix caching |
-| **Compute-Bound** | Arithmetic intensity exceeds hardware ridge point (typical in Prefill or low-TFLOPS GPUs like H20) | Use native `FP8`/`FP4` Tensor Cores, increase TP, or adopt Prefill-Decode disaggregation |
+| **Weight-Read Bound** | Typical small-batch Decode; Tensor Cores wait on weight reads | Increase batch size, quantize weights (`FP8` / `W4A16`), use higher-bandwidth GPUs |
+| **KV-Cache-Read Bound** | Long context or high batch; KV traffic overtakes weight reads | Quantize KV cache (`FP8` / `INT8`), use GQA/MLA models, enable prefix caching |
+| **Compute-Bound** | Arithmetic intensity exceeds hardware ridge point (Prefill or low-TFLOPS GPUs like H20) | Enable native `FP8`/`FP4` Tensor Cores, increase TP, or use PD disaggregation |
 
-## Run Locally
+---
+
+## 🧩 Built-in Presets
+
+| Category | Presets (all parameters fully customizable) |
+| :--- | :--- |
+| **Consumer / Local** | RTX 3060 (12G) · 3090 (24G) · 4060 Ti (16G) · 4070 Ti Super · 4080 Super · 4090 (24G) · 5070 Ti · 5080 · 5090 (32G) · RX 7900 XTX · Apple M4 Max (128G) |
+| **Data Center** | NVIDIA A100 · L40S · H20 (96G / 141G) · H100 · H200 · B200 · AMD MI300X · Huawei Ascend 910B3 |
+| **Open LLMs (16)** | Llama-3.2 / 3.1 / 4-Scout · Qwen2.5 / Qwen3 (MoE) · DeepSeek-V2-Lite / V3 & R1 (MLA+MoE) · Gemma-2 / 3 · Mistral / Mixtral · GLM-4 |
+
+---
+
+## 💻 Run Locally
 
 ```bash
 npm install
-npm run dev
+npm run dev      # Start local dev server
+npm test         # Run unit tests (Vitest)
 ```
