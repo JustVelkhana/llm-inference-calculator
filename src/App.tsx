@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Check,
   Cpu,
+  FileText,
   Github,
   Languages,
   Share2,
@@ -32,6 +33,7 @@ import {
 import { SweepChart } from './components/SweepChart';
 import { FormulaInspector } from './components/FormulaInspector';
 import { SlaPdPlanner } from './components/SlaPdPlanner';
+import { ReportModal } from './components/ReportModal';
 
 type AnalysisTab = 'roofline' | 'phases' | 'sweep' | 'planner' | 'formulas';
 
@@ -81,6 +83,7 @@ export default function App() {
   const [model, setModel] = useState<ModelSpec>(initial.model);
   const [workload, setWorkload] = useState<WorkloadConfig>(initial.workload);
   const [activeTab, setActiveTab] = useState<AnalysisTab>('roofline');
+  const [reportOpen, setReportOpen] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const t = TEXT[lang];
@@ -162,6 +165,14 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setReportOpen(true)}
+              className="flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-slate-800"
+            >
+              <FileText className="h-3.5 w-3.5" />
+              {lang === 'zh' ? '生成报告' : 'Report'}
+            </button>
             <button
               type="button"
               onClick={copyShareUrl}
@@ -399,6 +410,16 @@ export default function App() {
           </div>
         </div>
       </main>
+
+      <ReportModal
+        open={reportOpen}
+        onClose={() => setReportOpen(false)}
+        hw={hw}
+        model={model}
+        workload={workload}
+        result={result}
+        lang={lang}
+      />
     </div>
   );
 }
