@@ -69,6 +69,25 @@ export const ConfigSidebar: React.FC<ConfigSidebarProps> = ({
       ? computeFineWindow(workload.batchSize)
       : fineWindow;
 
+  // Group presets by family/vendor preserving defined order
+  const hwGroups = Array.from(
+    HARDWARE_PRESETS.reduce((map, item) => {
+      const list = map.get(item.vendor) ?? [];
+      list.push(item);
+      map.set(item.vendor, list);
+      return map;
+    }, new Map<string, HardwareSpec[]>())
+  );
+
+  const modelGroups = Array.from(
+    MODEL_PRESETS.reduce((map, item) => {
+      const list = map.get(item.family) ?? [];
+      list.push(item);
+      map.set(item.family, list);
+      return map;
+    }, new Map<string, ModelSpec[]>())
+  );
+
   const updateHw = (patch: Partial<HardwareSpec>) =>
     setHw({ ...hw, ...patch, id: 'custom' });
 
@@ -121,10 +140,14 @@ export const ConfigSidebar: React.FC<ConfigSidebarProps> = ({
               }}
               className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-900 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-500/10"
             >
-              {HARDWARE_PRESETS.map((preset) => (
-                <option key={preset.id} value={preset.id}>
-                  {preset.name}
-                </option>
+              {hwGroups.map(([vendor, items]) => (
+                <optgroup key={vendor} label={vendor}>
+                  {items.map((preset) => (
+                    <option key={preset.id} value={preset.id}>
+                      {preset.name}
+                    </option>
+                  ))}
+                </optgroup>
               ))}
               {!HARDWARE_PRESETS.some((h) => h.id === hw.id) && (
                 <option value="custom">Custom Hardware</option>
@@ -268,10 +291,14 @@ export const ConfigSidebar: React.FC<ConfigSidebarProps> = ({
               }}
               className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-900 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-500/10"
             >
-              {MODEL_PRESETS.map((preset) => (
-                <option key={preset.id} value={preset.id}>
-                  {preset.name}
-                </option>
+              {modelGroups.map(([family, items]) => (
+                <optgroup key={family} label={family}>
+                  {items.map((preset) => (
+                    <option key={preset.id} value={preset.id}>
+                      {preset.name}
+                    </option>
+                  ))}
+                </optgroup>
               ))}
               {!MODEL_PRESETS.some((m) => m.id === model.id) && (
                 <option value="custom">Custom Model</option>

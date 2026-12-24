@@ -40,8 +40,8 @@ function loadInitialState(): {
   workload: WorkloadConfig;
   lang: Lang;
 } {
-  const defaultHw = HARDWARE_PRESETS[0];
-  const defaultModel = MODEL_PRESETS[0];
+  const defaultHw = HARDWARE_PRESETS.find((h) => h.id === 'h100-sxm') ?? HARDWARE_PRESETS[0];
+  const defaultModel = MODEL_PRESETS.find((m) => m.id === 'llama-3.1-70b') ?? MODEL_PRESETS[0];
   try {
     const params = new URLSearchParams(window.location.search);
     const hwId = params.get('hw');

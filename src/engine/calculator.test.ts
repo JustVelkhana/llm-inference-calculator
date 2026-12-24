@@ -118,4 +118,22 @@ describe('AI Infra Calculator Engine', () => {
     expect(res.vram.isOOM).toBe(true);
     expect(res.vram.freePerGpuGB).toBeLessThan(0);
   });
+
+  it('validates extended model presets (Llama-4 Maverick, Qwen3-30B-A3B, GLM-4-9B)', () => {
+    const maverick = calculateParameters(getModel('llama-4-maverick'));
+    expect(maverick.totalParams / 1e9).toBeGreaterThan(395);
+    expect(maverick.totalParams / 1e9).toBeLessThan(408);
+    expect(maverick.activeParamsPerToken / 1e9).toBeGreaterThan(16);
+    expect(maverick.activeParamsPerToken / 1e9).toBeLessThan(18.5);
+
+    const qwen30b = calculateParameters(getModel('qwen3-30b-a3b'));
+    expect(qwen30b.totalParams / 1e9).toBeGreaterThan(29.5);
+    expect(qwen30b.totalParams / 1e9).toBeLessThan(31.5);
+    expect(qwen30b.activeParamsPerToken / 1e9).toBeGreaterThan(2.8);
+    expect(qwen30b.activeParamsPerToken / 1e9).toBeLessThan(3.8);
+
+    const glm9b = calculateParameters(getModel('glm-4-9b'));
+    expect(glm9b.totalParams / 1e9).toBeGreaterThan(9.0);
+    expect(glm9b.totalParams / 1e9).toBeLessThan(9.8);
+  });
 });
