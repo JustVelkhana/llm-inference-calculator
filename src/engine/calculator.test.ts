@@ -119,12 +119,12 @@ describe('AI Infra Calculator Engine', () => {
     expect(res.vram.freePerGpuGB).toBeLessThan(0);
   });
 
-  it('validates extended model presets (Llama-4 Maverick, Qwen3-30B-A3B, GLM-4-9B)', () => {
-    const maverick = calculateParameters(getModel('llama-4-maverick'));
-    expect(maverick.totalParams / 1e9).toBeGreaterThan(395);
-    expect(maverick.totalParams / 1e9).toBeLessThan(408);
-    expect(maverick.activeParamsPerToken / 1e9).toBeGreaterThan(16);
-    expect(maverick.activeParamsPerToken / 1e9).toBeLessThan(18.5);
+  it('validates extended model presets (Llama-4 Scout, Qwen3-30B-A3B, GLM-4-9B) and consumer GPU fit', () => {
+    const scout = calculateParameters(getModel('llama-4-scout'));
+    expect(scout.totalParams / 1e9).toBeGreaterThan(105);
+    expect(scout.totalParams / 1e9).toBeLessThan(112);
+    expect(scout.activeParamsPerToken / 1e9).toBeGreaterThan(16);
+    expect(scout.activeParamsPerToken / 1e9).toBeLessThan(18.5);
 
     const qwen30b = calculateParameters(getModel('qwen3-30b-a3b'));
     expect(qwen30b.totalParams / 1e9).toBeGreaterThan(29.5);
@@ -135,5 +135,21 @@ describe('AI Infra Calculator Engine', () => {
     const glm9b = calculateParameters(getModel('glm-4-9b'));
     expect(glm9b.totalParams / 1e9).toBeGreaterThan(9.0);
     expect(glm9b.totalParams / 1e9).toBeLessThan(9.8);
+
+    // Single RTX 4060 Ti 16GB running Qwen2.5-7B INT4 fits easily
+    const local7b = calculateInference(getHw('rtx-4060-ti-16g'), getModel('qwen2.5-7b'), {
+      ...DEFAULT_WORKLOAD,
+      batchSize: 1,
+      prefillLen: 2048,
+      decodeLen: 1024,
+      weightPrecision: 'int4',
+      kvPrecision: 'bf16',
+      computePrecision: 'bf16',
+      tpSize: 1,
+      ppSize: 1,
+      runtimeOverheadGB: 1.0,
+    });
+    expect(local7b.vram.isOOM).toBe(false);
+    expect(local7b.decode.bottleneck).toBe('memory_weights');
   });
 });

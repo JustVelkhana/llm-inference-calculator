@@ -5,7 +5,8 @@ export type BottleneckType = 'compute' | 'memory_weights' | 'memory_kv' | 'balan
 export interface HardwareSpec {
   id: string;
   name: string;
-  vendor: 'NVIDIA' | 'AMD' | 'Huawei' | 'Custom';
+  vendor: 'NVIDIA' | 'AMD' | 'Apple' | 'Huawei' | 'Custom';
+  category?: string;
   vramGB: number;
   hbmBandwidthTBps: number;
   /** Peak dense Tensor Core compute (TFLOPS / TOPS) */

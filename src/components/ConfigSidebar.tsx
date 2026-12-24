@@ -91,12 +91,13 @@ export const ConfigSidebar: React.FC<ConfigSidebarProps> = ({
   const sliderPos = batchToSliderPos(workload.batchSize);
   const sliderFrac = sliderPos / maxBatchIdx;
 
-  // Group presets by family/vendor preserving defined order
+  // Group presets by category/family preserving defined order
   const hwGroups = Array.from(
     HARDWARE_PRESETS.reduce((map, item) => {
-      const list = map.get(item.vendor) ?? [];
+      const groupKey = item.category ?? item.vendor;
+      const list = map.get(groupKey) ?? [];
       list.push(item);
-      map.set(item.vendor, list);
+      map.set(groupKey, list);
       return map;
     }, new Map<string, HardwareSpec[]>())
   );
