@@ -46,6 +46,14 @@ function wrapText(
 
 function getGradePalette(grade: SpeedGrade) {
   switch (grade) {
+    case 'quantum':
+      return { bg: '#fefce8', border: '#eab308', text: '#a16207' };
+    case 'blackhole':
+      return { bg: '#0f172a', border: '#f43f5e', text: '#fda4af' };
+    case 'tightrope':
+      return { bg: '#fff7ed', border: '#fb923c', text: '#c2410c' };
+    case 'geologic':
+      return { bg: '#f1f5f9', border: '#64748b', text: '#334155' };
     case 'warp':
       return { bg: '#f5f3ff', border: '#ddd6fe', text: '#6d28d9' };
     case 'rocket':

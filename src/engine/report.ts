@@ -9,7 +9,10 @@ import { Lang } from '../i18n';
 import { formatGB, formatMs, formatParams, formatTps } from '../utils/format';
 
 export type SpeedGrade =
+  | 'blackhole'
   | 'oom'
+  | 'tightrope'
+  | 'quantum'
   | 'warp'
   | 'rocket'
   | 'blazing'
@@ -17,7 +20,8 @@ export type SpeedGrade =
   | 'ok'
   | 'typewriter'
   | 'slow'
-  | 'laggy';
+  | 'laggy'
+  | 'geologic';
 
 export interface ReportBatchRow {
   batchSize: number;
@@ -34,6 +38,7 @@ export interface InferenceReport {
   title: string;
   subtitle: string;
   speedGrade: SpeedGrade;
+  isSecretBadge: boolean;
   verdictBadge: string;
   verdictSummary: string;
   readingPaceNote: string;
@@ -55,19 +60,90 @@ export interface InferenceReport {
 function evaluateSpeedGrade(
   result: CalculationResult,
   lang: Lang
-): { grade: SpeedGrade; badge: string; shortLabel: string; paceNote: string } {
+): { grade: SpeedGrade; isSecret: boolean; badge: string; shortLabel: string; paceNote: string } {
   if (result.vram.isOOM) {
+    // Hidden Easter Egg 1: Extreme 10x+ VRAM overflow ("VRAM Black Hole")
+    if (result.vram.utilizationPct >= 1000) {
+      return {
+        grade: 'blackhole',
+        isSecret: true,
+        badge:
+          lang === 'zh'
+            ? '🕳️ [隐藏] 显存黑洞 · 显卡已报警'
+            : '🕳️ [Secret] VRAM Black Hole · GPU Calling 911',
+        shortLabel: lang === 'zh' ? '🕳️ 显存黑洞' : '🕳️ Black Hole',
+        paceNote:
+          lang === 'zh'
+            ? `单卡已超载 ${(result.vram.utilizationPct / 100).toFixed(0)} 倍，显卡连夜买站票跑路了`
+            : `${(result.vram.utilizationPct / 100).toFixed(0)}× over VRAM limit — GPU has left the chat`,
+      };
+    }
     return {
       grade: 'oom',
+      isSecret: false,
       badge: lang === 'zh' ? '💥 爆显存了 · 装不下' : "💥 VRAM Exploded · Won't Fit",
       shortLabel: lang === 'zh' ? '💥 爆显存了' : '💥 OOM',
       paceNote: lang === 'zh' ? '显卡表示装不下，快量化或加卡' : 'GPU says nope — quantize or add cards',
     };
   }
+
+  // Hidden Easter Egg 2: Knife-edge VRAM utilization (98% - 100% without OOM!)
+  if (result.vram.utilizationPct >= 98) {
+    return {
+      grade: 'tightrope',
+      isSecret: true,
+      badge:
+        lang === 'zh'
+          ? '🎪 [隐藏] 显存走钢丝 · 刀尖跳舞'
+          : '🎪 [Secret] Living on the Edge · 98%+ VRAM',
+      shortLabel: lang === 'zh' ? '🎪 显存走钢丝' : '🎪 On the Edge',
+      paceNote:
+        lang === 'zh'
+          ? `显存吃满 ${result.vram.utilizationPct.toFixed(1)}% 居然没爆，多打一个字都悬！`
+          : `${result.vram.utilizationPct.toFixed(1)}% VRAM full — one extra word and boom!`,
+    };
+  }
+
   const tps = result.decode.perUserTokPerSec;
+
+  // Hidden Easter Egg 3: Extreme overkill speed (>= 1000 tok/s per user)
+  if (tps >= 1000) {
+    return {
+      grade: 'quantum',
+      isSecret: true,
+      badge:
+        lang === 'zh'
+          ? '👑 [隐藏] 杀鸡用牛刀 · 曲率跃迁'
+          : '👑 [Secret] Total Overkill · Time Travel',
+      shortLabel: lang === 'zh' ? '👑 曲率跃迁' : '👑 Time Travel',
+      paceNote:
+        lang === 'zh'
+          ? '算力严重溢出，你甚至还没来得及松开回车键'
+          : 'Finished answering before your finger left Enter',
+    };
+  }
+
+  // Hidden Easter Egg 4: Geological era (< 0.5 tok/s while still fitting in VRAM)
+  if (tps < 0.5) {
+    return {
+      grade: 'geologic',
+      isSecret: true,
+      badge:
+        lang === 'zh'
+          ? '🦕 [隐藏] 地质纪元 · 下辈子再看'
+          : '🦕 [Secret] Geological Era · Next Century',
+      shortLabel: lang === 'zh' ? '🦕 地质纪元' : '🦕 Fossil Pace',
+      paceNote:
+        lang === 'zh'
+          ? '每秒不到半个字，建议先睡一觉明早再收结果'
+          : 'Under 0.5 tok/s — go take a nap and check tomorrow',
+    };
+  }
+
   if (tps >= 200) {
     return {
       grade: 'warp',
+      isSecret: false,
       badge: lang === 'zh' ? '🚀 光速喷字 · 根本看不清' : '🚀 Warp Speed · Blink & Missed It',
       shortLabel: lang === 'zh' ? '🚀 光速喷字' : '🚀 Warp Speed',
       paceNote: lang === 'zh' ? '眨一下眼，小作文已经写完了' : 'Whole essay done before you blink',
@@ -76,6 +152,7 @@ function evaluateSpeedGrade(
   if (tps >= 100) {
     return {
       grade: 'rocket',
+      isSecret: false,
       badge: lang === 'zh' ? '⚡ 贴地飞行 · 刷屏级快感' : '⚡ Supersonic · Scrollbar Panic',
       shortLabel: lang === 'zh' ? '⚡ 贴地飞行' : '⚡ Supersonic',
       paceNote: lang === 'zh' ? '生成快到滚动条跟不上，极度舒适' : 'Faster than your eyes can scroll',
@@ -84,6 +161,7 @@ function evaluateSpeedGrade(
   if (tps >= 60) {
     return {
       grade: 'blazing',
+      isSecret: false,
       badge: lang === 'zh' ? '🔥 丝滑起飞 · 秒出大片' : '🔥 Butter Smooth · Instant Flow',
       shortLabel: lang === 'zh' ? '🔥 丝滑起飞' : '🔥 Butter Smooth',
       paceNote: lang === 'zh' ? '远超人类阅读速度，体验拉满' : 'Way faster than human reading',
@@ -92,6 +170,7 @@ function evaluateSpeedGrade(
   if (tps >= 30) {
     return {
       grade: 'smooth',
+      isSecret: false,
       badge: lang === 'zh' ? '✨ 德芙般丝滑 · 毫无卡顿' : '✨ Silky Smooth · Daily Driver',
       shortLabel: lang === 'zh' ? '✨ 德芙般丝滑' : '✨ Silky Smooth',
       paceNote: lang === 'zh' ? '比速读还快一截，主力日常极佳' : 'Comfortably outruns fast reading',
@@ -100,6 +179,7 @@ function evaluateSpeedGrade(
   if (tps >= 15) {
     return {
       grade: 'ok',
+      isSecret: false,
       badge: lang === 'zh' ? '☕ 稳稳跟读 · 舒适节奏' : '☕ Cozy Pace · Syncs With Eyes',
       shortLabel: lang === 'zh' ? '☕ 稳稳跟读' : '☕ Cozy Pace',
       paceNote: lang === 'zh' ? '刚好同步人眼阅读，边出边看很舒服' : 'Matches comfortable reading speed',
@@ -108,6 +188,7 @@ function evaluateSpeedGrade(
   if (tps >= 8) {
     return {
       grade: 'typewriter',
+      isSecret: false,
       badge: lang === 'zh' ? '⌨️ 复古打字机 · 勉强能追' : '⌨️ Vintage Typewriter · Usable',
       shortLabel: lang === 'zh' ? '⌨️ 复古打字机' : '⌨️ Typewriter',
       paceNote: lang === 'zh' ? '像真人打字一样一字字蹦，稍微等等' : 'Like watching a fast human type',
@@ -116,6 +197,7 @@ function evaluateSpeedGrade(
   if (tps >= 3) {
     return {
       grade: 'slow',
+      isSecret: false,
       badge: lang === 'zh' ? '🐢 树懒思考中 · 慢慢等' : '🐢 Sloth Mode · Sip Some Coffee',
       shortLabel: lang === 'zh' ? '🐢 树懒思考中' : '🐢 Sloth Mode',
       paceNote: lang === 'zh' ? '足够你喝口咖啡再回头看下一句' : 'Time to take a sip between words',
@@ -123,6 +205,7 @@ function evaluateSpeedGrade(
   }
   return {
     grade: 'laggy',
+    isSecret: false,
     badge: lang === 'zh' ? '🗿 PPT 级蹦字 · 急死强迫症' : '🗿 Slideshow Speed · Send Help',
     shortLabel: lang === 'zh' ? '🗿 PPT 级蹦字' : '🗿 Slideshow',
     paceNote: lang === 'zh' ? '一个字等半天，建议赶紧开量化！' : 'Painfully slow — quantize ASAP!',
@@ -272,7 +355,7 @@ export function generateInferenceReport(
   const e2eLatencyMs =
     result.prefill.stepTimeMs + workload.decodeLen * result.decode.stepTimeMs;
 
-  const { grade, badge, paceNote } = evaluateSpeedGrade(result, lang);
+  const { grade, isSecret, badge, paceNote } = evaluateSpeedGrade(result, lang);
   const bn = getFriendlyBottleneck(result, lang);
   const tips = buildFriendlyTips(hw, workload, result, lang);
   const precisionSummary = getPrecisionLabel(workload, lang);
@@ -365,6 +448,7 @@ export function generateInferenceReport(
     title,
     subtitle,
     speedGrade: grade,
+    isSecretBadge: isSecret,
     verdictBadge: badge,
     verdictSummary,
     readingPaceNote: paceNote,

@@ -37,15 +37,36 @@ describe('Friendly Inference Report Generator', () => {
     expect(en.imageFilename.endsWith('.png')).toBe(true);
   });
 
-  it('flags OOM clearly in plain language when VRAM is insufficient', () => {
-    const hw = getHw('rtx-3060-12g');
-    const model = getModel('llama-3.1-70b');
-    const wl = { ...DEFAULT_WORKLOAD, tpSize: 1, ppSize: 1, batchSize: 1 };
-    const res = calculateInference(hw, model, wl);
+  it('unlocks secret hidden badges for extreme configurations (blackhole & quantum overkill)', () => {
+    // 1. 12GB 3060 trying to run 70B BF16 (>10x VRAM limit -> secret blackhole badge!)
+    const hw3060 = getHw('rtx-3060-12g');
+    const model70b = getModel('llama-3.1-70b');
+    const wlOom = { ...DEFAULT_WORKLOAD, tpSize: 1, ppSize: 1, batchSize: 1 };
+    const resOom = calculateInference(hw3060, model70b, wlOom);
+    const blackhole = generateInferenceReport(hw3060, model70b, wlOom, resOom, 'zh');
+    expect(blackhole.speedGrade).toBe('blackhole');
+    expect(blackhole.isSecretBadge).toBe(true);
+    expect(blackhole.verdictBadge).toContain('显存黑洞');
 
-    const zh = generateInferenceReport(hw, model, wl, res, 'zh');
-    expect(zh.speedGrade).toBe('oom');
-    expect(zh.verdictBadge).toContain('爆显存');
+    // 2. 8x B200 running Llama-3.2-3B INT4 at B=1 (>1000 tok/s -> secret quantum overkill badge!)
+    const hwB200 = getHw('b200-sxm');
+    const model3b = getModel('llama-3.2-3b');
+    const wlOverkill = {
+      ...DEFAULT_WORKLOAD,
+      batchSize: 1,
+      prefillLen: 512,
+      decodeLen: 256,
+      weightPrecision: 'int4' as const,
+      kvPrecision: 'fp8' as const,
+      computePrecision: 'bf16' as const,
+      tpSize: 8,
+      ppSize: 1,
+    };
+    const resOverkill = calculateInference(hwB200, model3b, wlOverkill);
+    const quantum = generateInferenceReport(hwB200, model3b, wlOverkill, resOverkill, 'zh');
+    expect(quantum.speedGrade).toBe('quantum');
+    expect(quantum.isSecretBadge).toBe(true);
+    expect(quantum.verdictBadge).toContain('杀鸡用牛刀');
   });
 
   it('assigns warp speed tier for ultra-fast small MoE on 3090', () => {

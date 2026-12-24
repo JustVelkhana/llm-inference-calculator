@@ -23,6 +23,14 @@ interface ReportModalProps {
 
 function getGradeBadgeClass(grade: SpeedGrade): string {
   switch (grade) {
+    case 'quantum':
+      return 'border-amber-400 bg-gradient-to-r from-amber-50 via-yellow-50 to-amber-100 text-amber-800 shadow-xs';
+    case 'blackhole':
+      return 'border-rose-500 bg-slate-900 text-rose-300 shadow-xs';
+    case 'tightrope':
+      return 'border-orange-300 bg-gradient-to-r from-orange-50 to-rose-50 text-orange-800 shadow-xs';
+    case 'geologic':
+      return 'border-slate-400 bg-slate-100 text-slate-700 shadow-xs';
     case 'warp':
       return 'border-violet-200 bg-violet-50 text-violet-700';
     case 'rocket':
