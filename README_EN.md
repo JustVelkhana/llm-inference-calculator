@@ -22,7 +22,7 @@
 - **📦 VRAM & KV Cache Breakdown**: Supports **MHA / GQA / DeepSeek MLA** and **sparse MoE** models, reporting per-GPU weights, KV cache, activations, max feasible batch size, and OOM alerts.
 - **🧭 SLA Inverse Optimizer & PD Disaggregation Planner**: Enter target QPS and TTFT / TPOT SLAs to automatically search optimal parallelism & batch size, compute **Prefill nodes, Decode nodes, and P:D ratio**, and compare against colocated serving.
 - **⚡ Curated Presets + Full Customization**: Built-in data center & consumer GPUs, 16 representative open-source LLMs, plus two rows of one-click scenarios covering both cluster serving and single-GPU `W4A16` local deployment.
-- **📄 One-Click Report Export**: Click **Report** in the top bar to generate a complete deployment report (total & per-user tok/s, TTFT, TPOT, E2E latency, batch speed table, and optimization tips), ready to copy as Markdown, download as `.md`, or print to PDF.
+- **🖼️ One-Click Visual Report Card**: Click **Report** in the top bar for a plain-language deployment summary (fluency grade, per-user & total speed, memory breakdown, and practical tips) that you can **save as a crisp PNG image**, **copy to clipboard**, or **print to PDF**.
 - **🌐 Bilingual & Shareable**: Instant English/Chinese toggle in the header and one-click shareable configuration URLs.
 
 ---

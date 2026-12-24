@@ -6,127 +6,214 @@ import {
   WorkloadConfig,
 } from './types';
 import { Lang } from '../i18n';
-import { formatBytes, formatGB, formatMs, formatParams, formatTps } from '../utils/format';
+import { formatGB, formatMs, formatParams, formatTps } from '../utils/format';
+
+export type SpeedGrade = 'oom' | 'blazing' | 'smooth' | 'ok' | 'slow' | 'laggy';
 
 export interface ReportBatchRow {
   batchSize: number;
   isCurrent: boolean;
   vramUsedGB: number;
   isOOM: boolean;
-  tpotMs: number;
   perUserTps: number;
   totalTps: number;
-  bottleneckLabel: string;
+  statusLabel: string;
 }
 
 export interface InferenceReport {
   generatedAt: string;
   title: string;
-  summaryLine: string;
+  subtitle: string;
+  speedGrade: SpeedGrade;
+  verdictBadge: string;
+  verdictSummary: string;
+  readingPaceNote: string;
   e2eLatencyMs: number;
-  decodeBottleneckLabel: string;
-  prefillBottleneckLabel: string;
-  recommendations: string[];
+  bottleneckTitle: string;
+  bottleneckExplain: string;
+  vramStatusLabel: string;
+  tips: string[];
   batchRows: ReportBatchRow[];
-  markdown: string;
-  filename: string;
+  imageFilename: string;
+  /** Compact metadata lines for rendering */
+  hardwareSummary: string;
+  modelSummary: string;
+  workloadSummary: string;
+  precisionSummary: string;
+  efficiencyNote: string;
 }
 
-function getBottleneckText(
-  bn: CalculationResult['decode']['bottleneck'],
+function evaluateSpeedGrade(
+  result: CalculationResult,
   lang: Lang
-): string {
-  if (lang === 'zh') {
-    switch (bn) {
-      case 'compute':
-        return '算力瓶颈 (Compute-Bound)';
-      case 'memory_weights':
-        return '读权重瓶颈 (Weight-Read Bound)';
-      case 'memory_kv':
-        return '读 KV Cache 瓶颈 (KV-Read Bound)';
-      case 'balanced':
-        return '算力/访存均衡 (Near Ridge)';
-    }
+): { grade: SpeedGrade; badge: string; paceNote: string } {
+  if (result.vram.isOOM) {
+    return {
+      grade: 'oom',
+      badge: lang === 'zh' ? '显存装不下' : 'Out of Memory',
+      paceNote: lang === 'zh' ? '需换更大显存 / 开启量化' : 'Needs more VRAM or quantization',
+    };
   }
-  switch (bn) {
-    case 'compute':
-      return 'Compute-Bound';
+  const tps = result.decode.perUserTokPerSec;
+  if (tps >= 60) {
+    return {
+      grade: 'blazing',
+      badge: lang === 'zh' ? '极速流畅 · 几乎秒出' : 'Blazing Fast · Instant',
+      paceNote: lang === 'zh' ? '远超阅读速度，体验极佳' : 'Way faster than reading speed',
+    };
+  }
+  if (tps >= 25) {
+    return {
+      grade: 'smooth',
+      badge: lang === 'zh' ? '很流畅 · 丝滑输出' : 'Very Smooth',
+      paceNote: lang === 'zh' ? '明显快于正常阅读速度' : 'Comfortably faster than reading',
+    };
+  }
+  if (tps >= 12) {
+    return {
+      grade: 'ok',
+      badge: lang === 'zh' ? '流畅可用 · 同步阅读' : 'Smooth & Usable',
+      paceNote: lang === 'zh' ? '与人眼正常阅读速度接近' : 'Matches normal reading pace',
+    };
+  }
+  if (tps >= 5) {
+    return {
+      grade: 'slow',
+      badge: lang === 'zh' ? '略显吃力 · 偏慢' : 'Noticeably Slow',
+      paceNote: lang === 'zh' ? '能明显感觉到逐字蹦出' : 'Visibly slower than reading',
+    };
+  }
+  return {
+    grade: 'laggy',
+    badge: lang === 'zh' ? '较卡顿 · 不建议直接使用' : 'Very Sluggish',
+    paceNote: lang === 'zh' ? '生成过慢，建议量化或换卡' : 'Too slow for interactive use',
+  };
+}
+
+function getFriendlyBottleneck(
+  result: CalculationResult,
+  lang: Lang
+): { title: string; explain: string } {
+  if (result.vram.isOOM) {
+    return lang === 'zh'
+      ? {
+          title: '卡在「显存容量不够」',
+          explain: `模型和对话记忆一共需要约 ${formatGB(result.vram.totalUsedPerGpuGB)} 显存，超出了单卡 ${result.vram.vramLimitPerGpuGB} GB 上限，暂时无法直接启动。`,
+        }
+      : {
+          title: 'Limited by VRAM Capacity',
+          explain: `Model weights and conversation memory require ~${formatGB(result.vram.totalUsedPerGpuGB)} per GPU, exceeding the ${result.vram.vramLimitPerGpuGB} GB limit.`,
+        };
+  }
+
+  switch (result.decode.bottleneck) {
     case 'memory_weights':
-      return 'Weight-Read Bound (Memory)';
+      return lang === 'zh'
+        ? {
+            title: '主要卡在「显存读取模型速度」',
+            explain: `每生成一个字，显卡都要把模型参数从显存搬进计算核心一次（占搬运总量的 ${result.decode.weightTrafficSharePct.toFixed(0)}%）。此时显卡算力还有富余，显存带宽越大的卡跑得越快。`,
+          }
+        : {
+            title: 'Limited by Reading Model Weights',
+            explain: `For every generated token, the GPU reads model weights from memory (${result.decode.weightTrafficSharePct.toFixed(0)}% of memory traffic). Compute units still have spare headroom—higher memory bandwidth means faster output.`,
+          };
     case 'memory_kv':
-      return 'KV-Cache-Read Bound (Memory)';
+      return lang === 'zh'
+        ? {
+            title: '主要卡在「对话历史太长（KV 记忆读取）」',
+            explain: `因为输入很长或同时聊的人很多，显卡有 ${result.decode.kvTrafficSharePct.toFixed(0)}% 的显存带宽都花在翻看“对话记忆”上，拖慢了生成速度。`,
+          }
+        : {
+            title: 'Limited by Long Conversation Memory (KV)',
+            explain: `With long prompts or many concurrent users, ${result.decode.kvTrafficSharePct.toFixed(0)}% of memory traffic goes to reading cached context history rather than model weights.`,
+          };
+    case 'compute':
+      return lang === 'zh'
+        ? {
+            title: '主要卡在「显卡算力已跑满」',
+            explain: `显卡的计算核心已经满负荷运转，硬件性能基本吃满。想继续提速需要换算力更强的卡、多卡分担，或开启更轻量的量化精度。`,
+          }
+        : {
+            title: 'Limited by GPU Compute Power',
+            explain: `The GPU's compute cores are fully saturated. To go faster, use stronger GPUs, add more cards, or switch to lower-bit precision (e.g., FP8/FP4).`,
+          };
     case 'balanced':
-      return 'Balanced (Near Ridge)';
+      return lang === 'zh'
+        ? {
+            title: '「算力与显存带宽」刚好平衡',
+            explain: `显卡的算力和显存带宽发挥得非常均衡，几乎没有资源浪费，已经处在很高效的工作区间。`,
+          }
+        : {
+            title: 'Balanced Compute & Memory Bandwidth',
+            explain: `Compute power and memory bandwidth are well balanced, operating near peak hardware efficiency.`,
+          };
   }
 }
 
-function buildRecommendations(
+function buildFriendlyTips(
   hw: HardwareSpec,
-  model: ModelSpec,
   workload: WorkloadConfig,
   result: CalculationResult,
   lang: Lang
 ): string[] {
-  const recs: string[] = [];
+  const tips: string[] = [];
 
   if (result.vram.isOOM) {
-    const overflow = (result.vram.totalUsedPerGpuGB - hw.vramGB).toFixed(1);
-    recs.push(
+    const over = (result.vram.totalUsedPerGpuGB - hw.vramGB).toFixed(1);
+    tips.push(
       lang === 'zh'
-        ? `当前配置单卡显存溢出 ${overflow} GB：建议增大 TP/PP 切分、开启 FP8 / W4A16 权重量化，或将 Batch 降至 ${Math.max(1, result.vram.maxBatchSizeFit)} 以下。`
-        : `Single-GPU VRAM overflows by ${overflow} GB: increase TP/PP, apply FP8/W4A16 quantization, or lower Batch Size to ≤ ${Math.max(1, result.vram.maxBatchSizeFit)}.`
+        ? `显存超出了 ${over} GB：建议把权重精度调成 4-bit（INT4）或 FP8，或者增加显卡数量分担显存。`
+        : `VRAM is short by ${over} GB: try 4-bit (INT4) or FP8 quantization, or split the model across more GPUs.`
     );
-  }
-
-  if (result.decode.bottleneck === 'memory_weights') {
-    const targetB = Number.isFinite(result.criticalBatchSize)
-      ? Math.min(result.criticalBatchSize, Math.max(workload.batchSize, result.vram.maxBatchSizeFit))
-      : result.vram.maxBatchSizeFit;
-    if (targetB > workload.batchSize && !result.vram.isOOM) {
-      recs.push(
+  } else {
+    if (result.decode.bottleneck === 'memory_weights') {
+      if (workload.weightPrecision === 'bf16' || workload.weightPrecision === 'fp32') {
+        tips.push(
+          lang === 'zh'
+            ? '把模型压缩到 FP8 或 4-bit（W4A16）量化，不仅省一半以上显存，单人生成速度也能明显变快。'
+            : 'Quantizing weights to FP8 or 4-bit (W4A16) cuts VRAM usage in half or more and speeds up generation noticeably.'
+        );
+      }
+      if (result.vram.maxBatchSizeFit > workload.batchSize * 2) {
+        tips.push(
+          lang === 'zh'
+            ? `当前显存还很充裕，最多可同时支持约 ${result.vram.maxBatchSizeFit} 路并发，多人共用一台机器性价比更高。`
+            : `Plenty of VRAM headroom left—this setup can handle up to ~${result.vram.maxBatchSizeFit} concurrent requests at much better cost efficiency.`
+        );
+      }
+    } else if (result.decode.bottleneck === 'memory_kv') {
+      tips.push(
         lang === 'zh'
-          ? `Decode 当前处于读权重瓶颈（AI=${result.decode.arithmeticIntensity.toFixed(1)} < 拐点 ${result.hardwareRidgePoint.toFixed(0)}），算力利用率偏低；在显存允许下可将并发提升至 B≈${targetB}，显著提高集群总吞吐。`
-          : `Decode is Weight-Read Bound (AI=${result.decode.arithmeticIntensity.toFixed(1)} < Ridge ${result.hardwareRidgePoint.toFixed(0)}). Increasing concurrency toward B≈${targetB} (within VRAM) can significantly boost total throughput.`
+          ? '把「KV Cache 精度」调成 FP8 或 INT8，可以直接把对话记忆占用减半，长文本场景提速非常明显。'
+          : 'Switch KV Cache precision to FP8 or INT8 to halve conversation memory usage and speed up long-context chats.'
+      );
+    } else if (result.decode.bottleneck === 'compute') {
+      tips.push(
+        lang === 'zh'
+          ? '当前算力已经跑满，如果多人同时用感觉变慢，建议减少单卡并发数、开启 FP8 算力，或多加几张卡分摊。'
+          : 'Compute is saturated—reduce concurrency per GPU, enable FP8 compute, or add GPUs to keep response speed snappy.'
       );
     }
-    if (workload.weightPrecision === 'bf16' || workload.weightPrecision === 'fp32') {
-      recs.push(
-        lang === 'zh'
-          ? `若需进一步降低单用户 TPOT，可采用 FP8 或 W4A16 权重量化，直接减少权重访存字节数（理论可将小 Batch Decode 加速约 1.8×–3.5×）。`
-          : `To further reduce per-user TPOT, consider FP8 or W4A16 weight quantization to slash HBM weight traffic (~1.8×–3.5× speedup at small batch).`
-      );
-    }
-  } else if (result.decode.bottleneck === 'memory_kv') {
-    recs.push(
-      lang === 'zh'
-        ? `Decode 当前由读 KV Cache 主导（占 HBM 流量 ${result.decode.kvTrafficSharePct.toFixed(1)}%）：建议开启 FP8 / INT8 KV Cache 量化（可将 KV 显存与带宽开销减半）或启用 Prefix Caching。`
-        : `Decode is dominated by KV Cache reads (${result.decode.kvTrafficSharePct.toFixed(1)}% of HBM traffic): enable FP8/INT8 KV quantization or Prefix Caching to cut KV memory and bandwidth.`
-    );
-  } else if (result.decode.bottleneck === 'compute') {
-    recs.push(
-      lang === 'zh'
-        ? `Decode 已进入算力瓶颈区（AI=${result.decode.arithmeticIntensity.toFixed(1)} ≥ 拐点 ${result.hardwareRidgePoint.toFixed(0)}）：继续增大 Batch 将线性拉高 TPOT，若需提速建议开启原生 FP8/FP4 Tensor Core 或增大 TP。`
-        : `Decode is Compute-Bound (AI=${result.decode.arithmeticIntensity.toFixed(1)} ≥ Ridge ${result.hardwareRidgePoint.toFixed(0)}): raising Batch further increases TPOT linearly. Enable native FP8/FP4 Tensor Cores or scale TP.`
-    );
-  }
-
-  if (model.attentionType === 'mla' && workload.tpSize > 1 && !workload.mlaDpAttention) {
-    recs.push(
-      lang === 'zh'
-        ? `检测到 MLA 模型在 TP=${workload.tpSize} 下未开启 DP-Attention，建议生产环境启用 DP-Attention 避免跨卡重复缓存 KV。`
-        : `MLA with TP=${workload.tpSize} replicates KV across TP ranks; enable DP-Attention in production to maximize KV capacity.`
-    );
   }
 
   if (!workload.usePracticalEfficiency) {
-    recs.push(
+    tips.push(
       lang === 'zh'
-        ? `当前速度为 100% 硬件理论峰值估算；实际线上部署受算子调度、Kernel 开销与框架影响，建议按实际 MFU（50%–65%）与 MBU（70%–85%）折算预期。`
-        : `Speed estimates reflect 100% theoretical hardware peak; for production capacity planning, switch to practical efficiency (typically 50%–65% MFU, 70%–85% MBU).`
+        ? '以上为显卡理想峰值测算；实际部署受软件框架和系统开销影响，真实速度通常约为理想值的 60%–80%。'
+        : 'Figures reflect ideal peak hardware speed; real-world serving typically achieves ~60%–80% depending on framework overhead.'
     );
   }
 
-  return recs;
+  return tips;
+}
+
+function getPrecisionLabel(workload: WorkloadConfig, lang: Lang): string {
+  const w = workload.weightPrecision.toUpperCase();
+  const kv = workload.kvPrecision.toUpperCase();
+  if (workload.weightPrecision === 'int4' && workload.computePrecision === 'bf16') {
+    return lang === 'zh' ? `W4A16 (4-bit 量化) · KV ${kv}` : `W4A16 (4-bit) · KV ${kv}`;
+  }
+  return lang === 'zh' ? `权重 ${w} · KV ${kv}` : `Weights ${w} · KV ${kv}`;
 }
 
 export function generateInferenceReport(
@@ -146,171 +233,117 @@ export function generateInferenceReport(
   const e2eLatencyMs =
     result.prefill.stepTimeMs + workload.decodeLen * result.decode.stepTimeMs;
 
-  const decodeBottleneckLabel = getBottleneckText(result.decode.bottleneck, lang);
-  const prefillBottleneckLabel = getBottleneckText(result.prefill.bottleneck, lang);
+  const { grade, badge, paceNote } = evaluateSpeedGrade(result, lang);
+  const bn = getFriendlyBottleneck(result, lang);
+  const tips = buildFriendlyTips(hw, workload, result, lang);
+  const precisionSummary = getPrecisionLabel(workload, lang);
 
-  // Reference batch table (1, 4, 16, 64, 128 + current batch)
-  const batchCandidates = Array.from(
-    new Set([1, 4, 16, 64, 128, workload.batchSize])
-  )
+  const gpuCountLabel =
+    result.vram.totalGpus > 1
+      ? `${result.vram.totalGpus}× ${hw.name}`
+      : hw.name;
+
+  const title =
+    lang === 'zh'
+      ? `${model.name} × ${gpuCountLabel}`
+      : `${model.name} on ${gpuCountLabel}`;
+
+  const subtitle =
+    lang === 'zh'
+      ? '大模型本地 / 集群部署速度与显存评估卡片'
+      : 'LLM Deployment Speed & Memory Assessment Card';
+
+  const verdictSummary = result.vram.isOOM
+    ? lang === 'zh'
+      ? `在当前配置下，单卡需要 ${formatGB(result.vram.totalUsedPerGpuGB)} 显存，超过 ${hw.vramGB} GB 上限，无法直接运行。`
+      : `Requires ${formatGB(result.vram.totalUsedPerGpuGB)} per GPU, exceeding the ${hw.vramGB} GB VRAM limit.`
+    : lang === 'zh'
+    ? `单人阅读体验约 ${result.decode.perUserTokPerSec.toFixed(1)} token/秒，发问后约 ${formatMs(
+        result.prefill.stepTimeMs
+      )} 看到第一个字；${workload.batchSize} 路并发总输出约 ${formatTps(
+        result.decode.throughputTokPerSec
+      )} token/秒，单卡显存占用 ${result.vram.utilizationPct.toFixed(0)}%。`
+    : `Generates ~${result.decode.perUserTokPerSec.toFixed(1)} tok/s per user with first token in ${formatMs(
+        result.prefill.stepTimeMs
+      )}. Across ${workload.batchSize} concurrent user(s), total throughput is ~${formatTps(
+        result.decode.throughputTokPerSec
+      )} tok/s using ${result.vram.utilizationPct.toFixed(0)}% VRAM.`;
+
+  const vramStatusLabel = result.vram.isOOM
+    ? lang === 'zh'
+      ? '显存不足 (OOM)'
+      : 'Out of Memory'
+    : result.vram.utilizationPct >= 88
+    ? lang === 'zh'
+      ? '显存偏紧'
+      : 'Tight Fit'
+    : lang === 'zh'
+    ? '显存充裕'
+    : 'Fits Comfortably';
+
+  // Reference concurrency rows (1, 4, 16, 64 + current)
+  const batchCandidates = Array.from(new Set([1, 4, 16, 64, workload.batchSize]))
     .filter((b) => b >= 1)
-    .sort((a, b) => a - b);
+    .sort((a, b) => a - b)
+    .slice(0, 5);
 
   const batchRows: ReportBatchRow[] = batchCandidates.map((b) => {
     const r = b === workload.batchSize ? result : calculateInference(hw, model, { ...workload, batchSize: b });
+    const rowGrade = evaluateSpeedGrade(r, lang);
     return {
       batchSize: b,
       isCurrent: b === workload.batchSize,
       vramUsedGB: r.vram.totalUsedPerGpuGB,
       isOOM: r.vram.isOOM,
-      tpotMs: r.decode.stepTimeMs,
       perUserTps: r.decode.perUserTokPerSec,
       totalTps: r.decode.throughputTokPerSec,
-      bottleneckLabel: getBottleneckText(r.decode.bottleneck, lang),
+      statusLabel: r.vram.isOOM
+        ? lang === 'zh'
+          ? '显存不够'
+          : 'OOM'
+        : rowGrade.badge.split(' · ')[0],
     };
   });
 
-  const recommendations = buildRecommendations(hw, model, workload, result, lang);
-
-  const topoStr = [
-    `TP=${workload.tpSize}`,
-    workload.ppSize > 1 ? `PP=${workload.ppSize}` : null,
-    model.isMoE && workload.epSize > 1 ? `EP=${workload.epSize}` : null,
-  ]
-    .filter(Boolean)
-    .join(', ');
-
-  const precStr = `W:${workload.weightPrecision.toUpperCase()} / KV:${workload.kvPrecision.toUpperCase()} / Compute:${workload.computePrecision.toUpperCase()}`;
-  const effStr = workload.usePracticalEfficiency
-    ? `MFU ${workload.computeUtilPct}% · MBU ${workload.memoryUtilPct}%`
+  const hardwareSummary = `${gpuCountLabel} (${hw.vramGB}GB · ${hw.hbmBandwidthTBps} TB/s)`;
+  const modelSummary = `${model.name} (${formatParams(result.params.totalParams)}${
+    model.isMoE ? `, ${lang === 'zh' ? '激活' : 'Active'} ${formatParams(result.params.activeParamsPerToken)}` : ''
+  })`;
+  const workloadSummary =
+    lang === 'zh'
+      ? `${workload.batchSize} 路并发 · 输入 ${workload.prefillLen} / 输出 ${workload.decodeLen} tokens`
+      : `Batch ${workload.batchSize} · Prompt ${workload.prefillLen} / Output ${workload.decodeLen} tokens`;
+  const efficiencyNote = workload.usePracticalEfficiency
+    ? lang === 'zh'
+      ? `实测折算 (算力 ${workload.computeUtilPct}% / 带宽 ${workload.memoryUtilPct}%)`
+      : `Practical (${workload.computeUtilPct}% compute / ${workload.memoryUtilPct}% BW)`
     : lang === 'zh'
-    ? '理论峰值 (100%)'
-    : 'Theoretical Peak (100%)';
-
-  const title =
-    lang === 'zh'
-      ? `${model.name} 部署在 ${result.vram.totalGpus}× ${hw.name} 推理性能评估报告`
-      : `LLM Inference Report: ${model.name} on ${result.vram.totalGpus}× ${hw.name}`;
-
-  const summaryLine =
-    lang === 'zh'
-      ? `在 Batch=${workload.batchSize}、上下文 ${workload.prefillLen}+${workload.decodeLen}、${precStr} 条件下，Decode 总吞吐约 ${formatTps(
-          result.decode.throughputTokPerSec
-        )} tok/s（单用户 ${result.decode.perUserTokPerSec.toFixed(1)} tok/s，TPOT ${formatMs(
-          result.decode.stepTimeMs
-        )}），首字延迟 TTFT ${formatMs(result.prefill.stepTimeMs)}，单卡显存 ${formatGB(
-          result.vram.totalUsedPerGpuGB
-        )} / ${hw.vramGB} GB（${result.vram.isOOM ? 'OOM 溢出' : '显存健康'}），Decode 瓶颈为「${decodeBottleneckLabel}」。`
-      : `At Batch=${workload.batchSize}, Context ${workload.prefillLen}+${workload.decodeLen}, ${precStr}: Total Decode throughput is ~${formatTps(
-          result.decode.throughputTokPerSec
-        )} tok/s (${result.decode.perUserTokPerSec.toFixed(1)} tok/s/user, TPOT ${formatMs(
-          result.decode.stepTimeMs
-        )}), TTFT is ${formatMs(result.prefill.stepTimeMs)}, per-GPU VRAM is ${formatGB(
-          result.vram.totalUsedPerGpuGB
-        )} / ${hw.vramGB} GB (${result.vram.isOOM ? 'OOM' : 'Healthy'}), and Decode is ${decodeBottleneckLabel}.`;
-
-  // Build clean Markdown document
-  const mdLines: string[] = [];
-  if (lang === 'zh') {
-    mdLines.push(`# ${title}`);
-    mdLines.push(`> 生成时间：${generatedAt} · 效率口径：${effStr}`);
-    mdLines.push('');
-    mdLines.push(`## 1. 核心结论`);
-    mdLines.push(summaryLine);
-    mdLines.push('');
-    mdLines.push(`| 核心指标 | 评估结果 |`);
-    mdLines.push(`| :--- | :--- |`);
-    mdLines.push(`| **Decode 总输出吞吐** | **${formatTps(result.decode.throughputTokPerSec)} tok/s** |`);
-    mdLines.push(`| **单用户生成速度** | **${result.decode.perUserTokPerSec.toFixed(1)} tok/s** (TPOT ${formatMs(result.decode.stepTimeMs)}) |`);
-    mdLines.push(`| **首字延迟 (TTFT)** | **${formatMs(result.prefill.stepTimeMs)}** (Prefill 吞吐 ${formatTps(result.prefill.throughputTokPerSec)} tok/s) |`);
-    mdLines.push(`| **单请求端到端耗时 (E2E)** | ${formatMs(e2eLatencyMs)} (${workload.decodeLen} tokens 输出) |`);
-    mdLines.push(`| **Decode 推理瓶颈** | **${decodeBottleneckLabel}** (AI=${result.decode.arithmeticIntensity.toFixed(1)} vs 拐点 ${result.hardwareRidgePoint.toFixed(0)} FLOPs/B，B*=${Number.isFinite(result.criticalBatchSize) ? result.criticalBatchSize : '∞'}) |`);
-    mdLines.push(`| **Prefill 推理瓶颈** | ${prefillBottleneckLabel} (AI=${result.prefill.arithmeticIntensity.toFixed(0)} FLOPs/B) |`);
-    mdLines.push(`| **单卡显存占用** | ${formatGB(result.vram.totalUsedPerGpuGB)} / ${hw.vramGB} GB (${result.vram.utilizationPct.toFixed(1)}% · ${result.vram.isOOM ? '⚠️ OOM' : '✅ 健康'}) |`);
-    mdLines.push(`| **KV Cache 占用** | 单卡 ${formatGB(result.vram.kvCachePerGpuGB)} / 集群 ${formatGB(result.vram.kvCacheTotalGB)} (${formatBytes(result.vram.kvPerTokenBytes)}/tok) |`);
-    mdLines.push('');
-    mdLines.push(`## 2. 部署配置参数`);
-    mdLines.push(`- **模型**：${model.name}（总参数 ${formatParams(result.params.totalParams)}${model.isMoE ? `，激活 ${formatParams(result.params.activeParamsPerToken)}` : ''}，${model.attentionType.toUpperCase()}，L=${model.numLayers}，h=${model.hiddenSize}）`);
-    mdLines.push(`- **硬件集群**：${result.vram.totalGpus}× ${hw.name}（${topoStr}，单卡 ${hw.vramGB} GB / ${hw.hbmBandwidthTBps} TB/s / ${result.effectiveTflopsPerGpu.toFixed(0)} TFLOPS）`);
-    mdLines.push(`- **负载与精度**：Batch=${workload.batchSize}，输入 ${workload.prefillLen} + 输出 ${workload.decodeLen} tokens，${precStr}`);
-    mdLines.push('');
-    mdLines.push(`## 3. 显存与访存流量拆解`);
-    mdLines.push(`- **单卡显存构成**：权重 ${formatGB(result.vram.weightsPerGpuGB)} + KV Cache ${formatGB(result.vram.kvCachePerGpuGB)} + 激活 ${formatGB(result.vram.activationsPerGpuGB)} + 框架预留 ${formatGB(result.vram.runtimeOverheadGB)} = **${formatGB(result.vram.totalUsedPerGpuGB)}**`);
-    mdLines.push(`- **显存容量边界**：当前序列下最大并发 **Batch=${result.vram.maxBatchSizeFit}**；当前 Batch 下最大上下文 **${result.vram.maxContextLenFit.toLocaleString()} tokens**`);
-    mdLines.push(`- **Decode HBM 流量占比**：读权重 **${result.decode.weightTrafficSharePct.toFixed(1)}%** (${formatBytes(result.decode.weightBytesPerGpu)}) · 读写 KV **${result.decode.kvTrafficSharePct.toFixed(1)}%** (${formatBytes(result.decode.kvBytesPerGpu)})`);
-    mdLines.push('');
-    mdLines.push(`## 4. 不同并发档位推理速度参考`);
-    mdLines.push(`| Batch | 单卡显存 | TPOT | 单用户速度 | 总输出吞吐 | Decode 瓶颈 |`);
-    mdLines.push(`| :---: | :---: | :---: | :---: | :---: | :--- |`);
-    for (const row of batchRows) {
-      const mark = row.isCurrent ? '**(当前)**' : '';
-      mdLines.push(
-        `| ${row.batchSize} ${mark} | ${formatGB(row.vramUsedGB)} ${row.isOOM ? '(OOM)' : ''} | ${formatMs(row.tpotMs)} | ${row.perUserTps.toFixed(1)} tok/s | ${formatTps(row.totalTps)} tok/s | ${row.bottleneckLabel} |`
-      );
-    }
-    mdLines.push('');
-    mdLines.push(`## 5. 优化建议`);
-    for (const rec of recommendations) {
-      mdLines.push(`- ${rec}`);
-    }
-  } else {
-    mdLines.push(`# ${title}`);
-    mdLines.push(`> Generated: ${generatedAt} · Efficiency Mode: ${effStr}`);
-    mdLines.push('');
-    mdLines.push(`## 1. Executive Summary`);
-    mdLines.push(summaryLine);
-    mdLines.push('');
-    mdLines.push(`| Key Metric | Value |`);
-    mdLines.push(`| :--- | :--- |`);
-    mdLines.push(`| **Total Decode Throughput** | **${formatTps(result.decode.throughputTokPerSec)} tok/s** |`);
-    mdLines.push(`| **Per-User Generation Speed** | **${result.decode.perUserTokPerSec.toFixed(1)} tok/s** (TPOT ${formatMs(result.decode.stepTimeMs)}) |`);
-    mdLines.push(`| **Time To First Token (TTFT)** | **${formatMs(result.prefill.stepTimeMs)}** (Prefill ${formatTps(result.prefill.throughputTokPerSec)} tok/s) |`);
-    mdLines.push(`| **End-to-End Request Latency** | ${formatMs(e2eLatencyMs)} (${workload.decodeLen} output tokens) |`);
-    mdLines.push(`| **Decode Bottleneck** | **${decodeBottleneckLabel}** (AI=${result.decode.arithmeticIntensity.toFixed(1)} vs Ridge ${result.hardwareRidgePoint.toFixed(0)} FLOPs/B, B*=${Number.isFinite(result.criticalBatchSize) ? result.criticalBatchSize : '∞'}) |`);
-    mdLines.push(`| **Prefill Bottleneck** | ${prefillBottleneckLabel} (AI=${result.prefill.arithmeticIntensity.toFixed(0)} FLOPs/B) |`);
-    mdLines.push(`| **Per-GPU VRAM** | ${formatGB(result.vram.totalUsedPerGpuGB)} / ${hw.vramGB} GB (${result.vram.utilizationPct.toFixed(1)}% · ${result.vram.isOOM ? '⚠️ OOM' : '✅ Fits'}) |`);
-    mdLines.push(`| **KV Cache Footprint** | ${formatGB(result.vram.kvCachePerGpuGB)} / GPU · ${formatGB(result.vram.kvCacheTotalGB)} cluster (${formatBytes(result.vram.kvPerTokenBytes)}/tok) |`);
-    mdLines.push('');
-    mdLines.push(`## 2. Deployment Configuration`);
-    mdLines.push(`- **Model**: ${model.name} (Total ${formatParams(result.params.totalParams)}${model.isMoE ? `, Active ${formatParams(result.params.activeParamsPerToken)}` : ''}, ${model.attentionType.toUpperCase()}, L=${model.numLayers}, h=${model.hiddenSize})`);
-    mdLines.push(`- **Cluster**: ${result.vram.totalGpus}× ${hw.name} (${topoStr}, ${hw.vramGB} GB VRAM / ${hw.hbmBandwidthTBps} TB/s / ${result.effectiveTflopsPerGpu.toFixed(0)} TFLOPS)`);
-    mdLines.push(`- **Workload & Precision**: Batch=${workload.batchSize}, Prompt ${workload.prefillLen} + Output ${workload.decodeLen} tokens, ${precStr}`);
-    mdLines.push('');
-    mdLines.push(`## 3. VRAM & HBM Traffic Breakdown`);
-    mdLines.push(`- **Per-GPU VRAM**: Weights ${formatGB(result.vram.weightsPerGpuGB)} + KV Cache ${formatGB(result.vram.kvCachePerGpuGB)} + Activations ${formatGB(result.vram.activationsPerGpuGB)} + Reserve ${formatGB(result.vram.runtimeOverheadGB)} = **${formatGB(result.vram.totalUsedPerGpuGB)}**`);
-    mdLines.push(`- **Capacity Limits**: Max Batch **${result.vram.maxBatchSizeFit}** at current context; Max Context **${result.vram.maxContextLenFit.toLocaleString()} tokens** at current batch`);
-    mdLines.push(`- **Decode HBM Traffic**: Read Weights **${result.decode.weightTrafficSharePct.toFixed(1)}%** (${formatBytes(result.decode.weightBytesPerGpu)}) · R/W KV **${result.decode.kvTrafficSharePct.toFixed(1)}%** (${formatBytes(result.decode.kvBytesPerGpu)})`);
-    mdLines.push('');
-    mdLines.push(`## 4. Speed Across Batch Sizes`);
-    mdLines.push(`| Batch | VRAM / GPU | TPOT | Per-User Speed | Total Throughput | Decode Bottleneck |`);
-    mdLines.push(`| :---: | :---: | :---: | :---: | :---: | :--- |`);
-    for (const row of batchRows) {
-      const mark = row.isCurrent ? '**(Current)**' : '';
-      mdLines.push(
-        `| ${row.batchSize} ${mark} | ${formatGB(row.vramUsedGB)} ${row.isOOM ? '(OOM)' : ''} | ${formatMs(row.tpotMs)} | ${row.perUserTps.toFixed(1)} tok/s | ${formatTps(row.totalTps)} tok/s | ${row.bottleneckLabel} |`
-      );
-    }
-    mdLines.push('');
-    mdLines.push(`## 5. Optimization Recommendations`);
-    for (const rec of recommendations) {
-      mdLines.push(`- ${rec}`);
-    }
-  }
+    ? '硬件理想峰值估算'
+    : 'Theoretical Peak Estimate';
 
   const safeModelSlug = model.id.replace(/[^a-zA-Z0-9-_]/g, '');
   const safeHwSlug = hw.id.replace(/[^a-zA-Z0-9-_]/g, '');
-  const filename = `${safeModelSlug}_${result.vram.totalGpus}x${safeHwSlug}_report.md`;
+  const imageFilename = `${safeModelSlug}_${result.vram.totalGpus}x${safeHwSlug}_report.png`;
 
   return {
     generatedAt,
     title,
-    summaryLine,
+    subtitle,
+    speedGrade: grade,
+    verdictBadge: badge,
+    verdictSummary,
+    readingPaceNote: paceNote,
     e2eLatencyMs,
-    decodeBottleneckLabel,
-    prefillBottleneckLabel,
-    recommendations,
+    bottleneckTitle: bn.title,
+    bottleneckExplain: bn.explain,
+    vramStatusLabel,
+    tips,
     batchRows,
-    markdown: mdLines.join('\n'),
-    filename,
+    imageFilename,
+    hardwareSummary,
+    modelSummary,
+    workloadSummary,
+    precisionSummary,
+    efficiencyNote,
   };
 }
