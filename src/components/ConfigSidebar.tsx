@@ -52,6 +52,22 @@ export const ConfigSidebar: React.FC<ConfigSidebarProps> = ({
   const [showHwCustom, setShowHwCustom] = useState(false);
   const [showModelCustom, setShowModelCustom] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [batchSliderMode, setBatchSliderMode] = useState<'power' | 'fine'>('power');
+  const [fineWindow, setFineWindow] = useState<{ min: number; max: number }>({ min: 1, max: 32 });
+
+  const POWER_STOPS = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024];
+  const POWER_TICKS = [1, 4, 16, 64, 256, 1024];
+
+  const computeFineWindow = (b: number): { min: number; max: number } => {
+    if (b <= 24) return { min: 1, max: 32 };
+    if (b <= 96) return { min: 16, max: 128 };
+    if (b <= 384) return { min: 64, max: 512 };
+    return { min: 256, max: Math.max(1024, b) };
+  };
+  const fineRange =
+    workload.batchSize < fineWindow.min || workload.batchSize > fineWindow.max
+      ? computeFineWindow(workload.batchSize)
+      : fineWindow;
 
   const updateHw = (patch: Partial<HardwareSpec>) =>
     setHw({ ...hw, ...patch, id: 'custom' });
@@ -489,39 +505,108 @@ export const ConfigSidebar: React.FC<ConfigSidebarProps> = ({
         <div className="space-y-3">
           {/* Batch Size */}
           <div>
-            <div className="mb-1 flex items-center justify-between">
+            <div className="mb-1.5 flex items-center justify-between gap-2">
               <span className="text-xs text-slate-500">{t.batchSize}</span>
-              <input
-                type="number"
-                min={1}
-                max={4096}
-                value={workload.batchSize}
-                onChange={(e) => {
-                  const v = parseInt(e.target.value, 10);
-                  if (!Number.isNaN(v)) updateWorkload({ batchSize: Math.max(1, v) });
-                }}
-                className="w-20 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-right text-xs font-semibold text-blue-600 tabular-nums outline-none focus:border-blue-500"
-              />
+              <div className="flex items-center gap-1.5">
+                <div className="inline-flex rounded-md border border-slate-200 bg-slate-50 p-0.5 text-[10.5px]">
+                  <button
+                    type="button"
+                    onClick={() => setBatchSliderMode('power')}
+                    className={`rounded px-1.5 py-0.5 font-medium transition ${
+                      batchSliderMode === 'power'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                    title={lang === 'zh' ? '按常用 2 的幂次滑动 (1, 2, 4, 8...)' : 'Snap to powers of 2'}
+                  >
+                    {lang === 'zh' ? '幂次' : '2ⁿ'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFineWindow(computeFineWindow(workload.batchSize));
+                      setBatchSliderMode('fine');
+                    }}
+                    className={`rounded px-1.5 py-0.5 font-medium transition ${
+                      batchSliderMode === 'fine'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                    title={lang === 'zh' ? '逐一精细滑动 (如 3, 5, 12)' : 'Fine ±1 integer sliding'}
+                  >
+                    {lang === 'zh' ? '精细' : 'Fine'}
+                  </button>
+                </div>
+                <input
+                  type="number"
+                  min={1}
+                  max={4096}
+                  value={workload.batchSize}
+                  onChange={(e) => {
+                    const v = parseInt(e.target.value, 10);
+                    if (!Number.isNaN(v)) updateWorkload({ batchSize: Math.max(1, v) });
+                  }}
+                  className="w-16 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-right text-xs font-semibold text-blue-600 tabular-nums outline-none focus:border-blue-500"
+                />
+              </div>
             </div>
-            <input
-              type="range"
-              min={0}
-              max={9}
-              step={0.05}
-              value={Math.min(9, Math.log2(Math.max(1, workload.batchSize)))}
-              onChange={(e) => {
-                const val = Math.round(Math.pow(2, parseFloat(e.target.value)));
-                updateWorkload({ batchSize: Math.max(1, val) });
-              }}
-              className="w-full accent-blue-600"
-            />
-            <div className="flex justify-between text-[10px] text-slate-400 tabular-nums">
-              <span>1</span>
-              <span>8</span>
-              <span>32</span>
-              <span>128</span>
-              <span>512</span>
-            </div>
+
+            {batchSliderMode === 'power' ? (
+              <>
+                <input
+                  type="range"
+                  min={0}
+                  max={POWER_STOPS.length - 1}
+                  step={1}
+                  value={Math.max(
+                    0,
+                    Math.min(
+                      POWER_STOPS.length - 1,
+                      Math.round(Math.log2(Math.max(1, workload.batchSize)))
+                    )
+                  )}
+                  onChange={(e) => {
+                    const idx = parseInt(e.target.value, 10);
+                    updateWorkload({ batchSize: POWER_STOPS[idx] ?? 1 });
+                  }}
+                  className="w-full accent-blue-600"
+                />
+                <div className="flex justify-between text-[10px] text-slate-400 tabular-nums">
+                  {POWER_TICKS.map((v) => (
+                    <button
+                      key={v}
+                      type="button"
+                      onClick={() => updateWorkload({ batchSize: v })}
+                      className={`transition hover:text-blue-600 ${
+                        workload.batchSize === v ? 'font-semibold text-blue-600' : ''
+                      }`}
+                    >
+                      {v}
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <>
+                <input
+                  type="range"
+                  min={fineRange.min}
+                  max={fineRange.max}
+                  step={1}
+                  value={Math.max(fineRange.min, Math.min(fineRange.max, workload.batchSize))}
+                  onChange={(e) => {
+                    const v = parseInt(e.target.value, 10);
+                    if (!Number.isNaN(v)) updateWorkload({ batchSize: Math.max(1, v) });
+                  }}
+                  className="w-full accent-blue-600"
+                />
+                <div className="flex justify-between text-[10px] text-slate-400 tabular-nums">
+                  <span>{fineRange.min}</span>
+                  <span>{Math.round((fineRange.min + fineRange.max) / 2)}</span>
+                  <span>{fineRange.max}</span>
+                </div>
+              </>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-2">
