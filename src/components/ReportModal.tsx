@@ -23,11 +23,17 @@ interface ReportModalProps {
 
 function getGradeBadgeClass(grade: SpeedGrade): string {
   switch (grade) {
+    case 'warp':
+      return 'border-violet-200 bg-violet-50 text-violet-700';
+    case 'rocket':
     case 'blazing':
-    case 'smooth':
       return 'border-emerald-200 bg-emerald-50 text-emerald-700';
+    case 'smooth':
+      return 'border-teal-200 bg-teal-50 text-teal-700';
     case 'ok':
       return 'border-blue-200 bg-blue-50 text-blue-700';
+    case 'typewriter':
+      return 'border-sky-200 bg-sky-50 text-sky-700';
     case 'slow':
       return 'border-amber-200 bg-amber-50 text-amber-800';
     case 'laggy':

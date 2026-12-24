@@ -46,11 +46,17 @@ function wrapText(
 
 function getGradePalette(grade: SpeedGrade) {
   switch (grade) {
+    case 'warp':
+      return { bg: '#f5f3ff', border: '#ddd6fe', text: '#6d28d9' };
+    case 'rocket':
     case 'blazing':
-    case 'smooth':
       return { bg: '#ecfdf5', border: '#a7f3d0', text: '#047857' };
+    case 'smooth':
+      return { bg: '#f0fdfa', border: '#99f6e4', text: '#0f766e' };
     case 'ok':
       return { bg: '#eff6ff', border: '#bfdbfe', text: '#1d4ed8' };
+    case 'typewriter':
+      return { bg: '#f0f9ff', border: '#bae6fd', text: '#0369a1' };
     case 'slow':
       return { bg: '#fffbeb', border: '#fde68a', text: '#b45309' };
     case 'laggy':
@@ -87,7 +93,7 @@ export async function renderReportToBlob(
 
   // Layout height budget
   let H = 36; // top padding
-  H += 64; // header title + subtitle + badge
+  H += 94; // header subtitle + title + fun badge row
   H += 22 + summaryLines.length * 21 + 24; // summary box
   H += 16;
   H += 108; // 4 KPI boxes
@@ -131,19 +137,24 @@ export async function renderReportToBlob(
   ctx.fillText(`${report.generatedAt} · ${report.efficiencyNote}`, W - padX, y + 12);
   ctx.textAlign = 'left';
 
-  // Main Title
+  // Main Title (auto-fit font size for long model+GPU names)
   ctx.fillStyle = '#0f172a';
-  ctx.font = `700 22px ${FONT_STACK}`;
-  ctx.fillText(report.title, padX, y + 42);
+  let titleSize = 21;
+  ctx.font = `700 ${titleSize}px ${FONT_STACK}`;
+  while (titleSize > 15 && ctx.measureText(report.title).width > innerW) {
+    titleSize -= 1;
+    ctx.font = `700 ${titleSize}px ${FONT_STACK}`;
+  }
+  ctx.fillText(report.title, padX, y + 40);
 
-  // Verdict Badge (right aligned beside title)
+  // Fun Verdict Badge on its own clean row below title (zero collision!)
   const palette = getGradePalette(report.speedGrade);
   ctx.font = `600 12.5px ${FONT_STACK}`;
   const badgeTextW = ctx.measureText(report.verdictBadge).width;
   const badgeW = badgeTextW + 24;
   const badgeH = 28;
-  const badgeX = W - padX - badgeW;
-  const badgeY = y + 21;
+  const badgeX = padX;
+  const badgeY = y + 52;
   roundRect(ctx, badgeX, badgeY, badgeW, badgeH, 14);
   ctx.fillStyle = palette.bg;
   ctx.fill();
@@ -155,7 +166,12 @@ export async function renderReportToBlob(
   ctx.fillText(report.verdictBadge, badgeX + badgeW / 2, badgeY + 18.5);
   ctx.textAlign = 'left';
 
-  y += 64;
+  // Reading pace note right beside the badge
+  ctx.fillStyle = '#64748b';
+  ctx.font = `400 12px ${FONT_STACK}`;
+  ctx.fillText(report.readingPaceNote, badgeX + badgeW + 12, badgeY + 18.5);
+
+  y += 94;
 
   // 2. Plain-Language Summary Box
   const sumH = summaryLines.length * 21 + 26;

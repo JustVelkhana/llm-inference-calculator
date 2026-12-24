@@ -45,6 +45,26 @@ describe('Friendly Inference Report Generator', () => {
 
     const zh = generateInferenceReport(hw, model, wl, res, 'zh');
     expect(zh.speedGrade).toBe('oom');
-    expect(zh.verdictBadge).toContain('显存');
+    expect(zh.verdictBadge).toContain('爆显存');
+  });
+
+  it('assigns warp speed tier for ultra-fast small MoE on 3090', () => {
+    const hw = getHw('rtx-3090');
+    const model = getModel('qwen3-30b-a3b');
+    const wl = {
+      ...DEFAULT_WORKLOAD,
+      batchSize: 1,
+      prefillLen: 2048,
+      decodeLen: 512,
+      weightPrecision: 'int4' as const,
+      kvPrecision: 'bf16' as const,
+      computePrecision: 'bf16' as const,
+      tpSize: 1,
+      ppSize: 1,
+    };
+    const res = calculateInference(hw, model, wl);
+    const zh = generateInferenceReport(hw, model, wl, res, 'zh');
+    expect(zh.speedGrade).toBe('warp');
+    expect(zh.verdictBadge).toContain('光速喷字');
   });
 });

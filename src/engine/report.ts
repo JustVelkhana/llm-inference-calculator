@@ -8,7 +8,16 @@ import {
 import { Lang } from '../i18n';
 import { formatGB, formatMs, formatParams, formatTps } from '../utils/format';
 
-export type SpeedGrade = 'oom' | 'blazing' | 'smooth' | 'ok' | 'slow' | 'laggy';
+export type SpeedGrade =
+  | 'oom'
+  | 'warp'
+  | 'rocket'
+  | 'blazing'
+  | 'smooth'
+  | 'ok'
+  | 'typewriter'
+  | 'slow'
+  | 'laggy';
 
 export interface ReportBatchRow {
   batchSize: number;
@@ -46,47 +55,77 @@ export interface InferenceReport {
 function evaluateSpeedGrade(
   result: CalculationResult,
   lang: Lang
-): { grade: SpeedGrade; badge: string; paceNote: string } {
+): { grade: SpeedGrade; badge: string; shortLabel: string; paceNote: string } {
   if (result.vram.isOOM) {
     return {
       grade: 'oom',
-      badge: lang === 'zh' ? '显存装不下' : 'Out of Memory',
-      paceNote: lang === 'zh' ? '需换更大显存 / 开启量化' : 'Needs more VRAM or quantization',
+      badge: lang === 'zh' ? '💥 爆显存了 · 装不下' : "💥 VRAM Exploded · Won't Fit",
+      shortLabel: lang === 'zh' ? '💥 爆显存了' : '💥 OOM',
+      paceNote: lang === 'zh' ? '显卡表示装不下，快量化或加卡' : 'GPU says nope — quantize or add cards',
     };
   }
   const tps = result.decode.perUserTokPerSec;
+  if (tps >= 200) {
+    return {
+      grade: 'warp',
+      badge: lang === 'zh' ? '🚀 光速喷字 · 根本看不清' : '🚀 Warp Speed · Blink & Missed It',
+      shortLabel: lang === 'zh' ? '🚀 光速喷字' : '🚀 Warp Speed',
+      paceNote: lang === 'zh' ? '眨一下眼，小作文已经写完了' : 'Whole essay done before you blink',
+    };
+  }
+  if (tps >= 100) {
+    return {
+      grade: 'rocket',
+      badge: lang === 'zh' ? '⚡ 贴地飞行 · 刷屏级快感' : '⚡ Supersonic · Scrollbar Panic',
+      shortLabel: lang === 'zh' ? '⚡ 贴地飞行' : '⚡ Supersonic',
+      paceNote: lang === 'zh' ? '生成快到滚动条跟不上，极度舒适' : 'Faster than your eyes can scroll',
+    };
+  }
   if (tps >= 60) {
     return {
       grade: 'blazing',
-      badge: lang === 'zh' ? '极速流畅 · 几乎秒出' : 'Blazing Fast · Instant',
-      paceNote: lang === 'zh' ? '远超阅读速度，体验极佳' : 'Way faster than reading speed',
+      badge: lang === 'zh' ? '🔥 丝滑起飞 · 秒出大片' : '🔥 Butter Smooth · Instant Flow',
+      shortLabel: lang === 'zh' ? '🔥 丝滑起飞' : '🔥 Butter Smooth',
+      paceNote: lang === 'zh' ? '远超人类阅读速度，体验拉满' : 'Way faster than human reading',
     };
   }
-  if (tps >= 25) {
+  if (tps >= 30) {
     return {
       grade: 'smooth',
-      badge: lang === 'zh' ? '很流畅 · 丝滑输出' : 'Very Smooth',
-      paceNote: lang === 'zh' ? '明显快于正常阅读速度' : 'Comfortably faster than reading',
+      badge: lang === 'zh' ? '✨ 德芙般丝滑 · 毫无卡顿' : '✨ Silky Smooth · Daily Driver',
+      shortLabel: lang === 'zh' ? '✨ 德芙般丝滑' : '✨ Silky Smooth',
+      paceNote: lang === 'zh' ? '比速读还快一截，主力日常极佳' : 'Comfortably outruns fast reading',
     };
   }
-  if (tps >= 12) {
+  if (tps >= 15) {
     return {
       grade: 'ok',
-      badge: lang === 'zh' ? '流畅可用 · 同步阅读' : 'Smooth & Usable',
-      paceNote: lang === 'zh' ? '与人眼正常阅读速度接近' : 'Matches normal reading pace',
+      badge: lang === 'zh' ? '☕ 稳稳跟读 · 舒适节奏' : '☕ Cozy Pace · Syncs With Eyes',
+      shortLabel: lang === 'zh' ? '☕ 稳稳跟读' : '☕ Cozy Pace',
+      paceNote: lang === 'zh' ? '刚好同步人眼阅读，边出边看很舒服' : 'Matches comfortable reading speed',
     };
   }
-  if (tps >= 5) {
+  if (tps >= 8) {
+    return {
+      grade: 'typewriter',
+      badge: lang === 'zh' ? '⌨️ 复古打字机 · 勉强能追' : '⌨️ Vintage Typewriter · Usable',
+      shortLabel: lang === 'zh' ? '⌨️ 复古打字机' : '⌨️ Typewriter',
+      paceNote: lang === 'zh' ? '像真人打字一样一字字蹦，稍微等等' : 'Like watching a fast human type',
+    };
+  }
+  if (tps >= 3) {
     return {
       grade: 'slow',
-      badge: lang === 'zh' ? '略显吃力 · 偏慢' : 'Noticeably Slow',
-      paceNote: lang === 'zh' ? '能明显感觉到逐字蹦出' : 'Visibly slower than reading',
+      badge: lang === 'zh' ? '🐢 树懒思考中 · 慢慢等' : '🐢 Sloth Mode · Sip Some Coffee',
+      shortLabel: lang === 'zh' ? '🐢 树懒思考中' : '🐢 Sloth Mode',
+      paceNote: lang === 'zh' ? '足够你喝口咖啡再回头看下一句' : 'Time to take a sip between words',
     };
   }
   return {
     grade: 'laggy',
-    badge: lang === 'zh' ? '较卡顿 · 不建议直接使用' : 'Very Sluggish',
-    paceNote: lang === 'zh' ? '生成过慢，建议量化或换卡' : 'Too slow for interactive use',
+    badge: lang === 'zh' ? '🗿 PPT 级蹦字 · 急死强迫症' : '🗿 Slideshow Speed · Send Help',
+    shortLabel: lang === 'zh' ? '🗿 PPT 级蹦字' : '🗿 Slideshow',
+    paceNote: lang === 'zh' ? '一个字等半天，建议赶紧开量化！' : 'Painfully slow — quantize ASAP!',
   };
 }
 
@@ -297,11 +336,7 @@ export function generateInferenceReport(
       isOOM: r.vram.isOOM,
       perUserTps: r.decode.perUserTokPerSec,
       totalTps: r.decode.throughputTokPerSec,
-      statusLabel: r.vram.isOOM
-        ? lang === 'zh'
-          ? '显存不够'
-          : 'OOM'
-        : rowGrade.badge.split(' · ')[0],
+      statusLabel: rowGrade.shortLabel,
     };
   });
 
