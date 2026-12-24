@@ -1,15 +1,11 @@
 import { useMemo, useState } from 'react';
 import {
-  Activity,
   AlertTriangle,
   Check,
   Cpu,
-  Database,
-  Gauge,
   Github,
   Languages,
   Share2,
-  Zap,
 } from 'lucide-react';
 import {
   calculateInference,
@@ -35,6 +31,8 @@ import {
 } from './components/BottleneckPanel';
 import { SweepChart } from './components/SweepChart';
 import { FormulaInspector } from './components/FormulaInspector';
+
+type AnalysisTab = 'roofline' | 'phases' | 'sweep' | 'formulas';
 
 function loadInitialState(): {
   hw: HardwareSpec;
@@ -81,6 +79,7 @@ export default function App() {
   const [hw, setHw] = useState<HardwareSpec>(initial.hw);
   const [model, setModel] = useState<ModelSpec>(initial.model);
   const [workload, setWorkload] = useState<WorkloadConfig>(initial.workload);
+  const [activeTab, setActiveTab] = useState<AnalysisTab>('roofline');
   const [copied, setCopied] = useState(false);
 
   const t = TEXT[lang];
@@ -129,78 +128,80 @@ export default function App() {
   };
 
   const decodeStyle = getBottleneckStyle(result.decode.bottleneck);
-  const prefillStyle = getBottleneckStyle(result.prefill.bottleneck);
+
+  const tabs: { id: AnalysisTab; label: string }[] = [
+    { id: 'roofline', label: lang === 'zh' ? 'Roofline 屋顶线' : 'Roofline' },
+    { id: 'phases', label: lang === 'zh' ? 'Prefill / Decode 拆解' : 'Prefill vs Decode' },
+    { id: 'sweep', label: lang === 'zh' ? 'Batch / 长度扫描' : 'Sensitivity Sweep' },
+    { id: 'formulas', label: lang === 'zh' ? '计算公式' : 'Formulas' },
+  ];
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
-      {/* Top Navbar */}
-      <header className="sticky top-0 z-30 border-b border-slate-800/90 bg-slate-950/90 backdrop-blur">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-cyan-500 to-indigo-600 shadow-lg shadow-cyan-500/20">
-              <Cpu className="h-5 w-5 text-white" />
+    <div className="min-h-screen bg-white text-slate-900">
+      {/* Minimal White Header */}
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
+        <div className="mx-auto flex max-w-[1360px] flex-wrap items-center justify-between gap-3 px-5 py-3">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-900 text-white">
+              <Cpu className="h-4 w-4" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-base font-bold tracking-tight text-white">{t.title}</h1>
-                <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-cyan-300">
-                  {formatParams(result.params.totalParams)}
-                  {model.isMoE ? ` (A${formatParams(result.params.activeParamsPerToken)})` : ''}
-                </span>
-              </div>
-              <p className="text-xs text-slate-400">{t.subtitle}</p>
+            <div className="flex items-baseline gap-2.5">
+              <h1 className="text-base font-semibold tracking-tight text-slate-900">{t.title}</h1>
+              <span className="hidden text-xs text-slate-400 sm:inline tabular-nums">
+                {formatParams(result.params.totalParams)}
+                {model.isMoE ? ` / A${formatParams(result.params.activeParamsPerToken)}` : ''}
+              </span>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
             <button
+              type="button"
               onClick={copyShareUrl}
-              className="flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-200 transition hover:border-cyan-500/50 hover:text-cyan-200"
+              className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
             >
-              {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Share2 className="h-3.5 w-3.5" />}
+              {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Share2 className="h-3.5 w-3.5" />}
               {copied ? t.copied : t.shareLink}
             </button>
             <button
+              type="button"
               onClick={() => setLang((l) => (l === 'zh' ? 'en' : 'zh'))}
-              className="flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-200 transition hover:border-slate-700"
+              className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
             >
-              <Languages className="h-3.5 w-3.5 text-cyan-400" />
+              <Languages className="h-3.5 w-3.5" />
               {lang === 'zh' ? 'EN' : '中文'}
             </button>
             <a
               href="https://github.com/JustVelkhana/llm-inference-optimizer-calc"
               target="_blank"
               rel="noreferrer"
-              className="flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-300 transition hover:border-slate-700 hover:text-white"
-              title="GitHub Repository"
+              className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
+              title="GitHub"
             >
               <Github className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">GitHub</span>
             </a>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-[1440px] px-4 py-4">
-        {/* Quick Scenarios Bar */}
-        <div className="mb-4 flex flex-wrap items-center gap-2">
-          <span className="text-[11px] font-medium uppercase tracking-wider text-slate-500">
-            {t.scenarios}:
-          </span>
+      <main className="mx-auto max-w-[1360px] px-5 py-5">
+        {/* Quick Scenarios */}
+        <div className="mb-5 flex flex-wrap items-center gap-1.5">
+          <span className="mr-1 text-xs text-slate-400">{t.scenarios}:</span>
           {QUICK_SCENARIOS.map((sc) => (
             <button
               key={sc.id}
+              type="button"
               onClick={() => applyScenario(sc)}
               title={lang === 'zh' ? sc.descZh : sc.descEn}
-              className="rounded-full border border-slate-800 bg-slate-900/80 px-3 py-1 text-[11px] text-slate-300 transition hover:border-cyan-500/50 hover:bg-slate-800 hover:text-cyan-200"
+              className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs text-slate-600 transition hover:border-blue-300 hover:bg-blue-50/50 hover:text-blue-700"
             >
               {lang === 'zh' ? sc.labelZh : sc.labelEn}
             </button>
           ))}
         </div>
 
-        {/* Main 2-Column Layout */}
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Left Config Sidebar */}
           <div className="lg:col-span-4 xl:col-span-3">
             <ConfigSidebar
@@ -214,131 +215,99 @@ export default function App() {
             />
           </div>
 
-          {/* Right Dashboard */}
+          {/* Right Main Content */}
           <div className="space-y-4 lg:col-span-8 xl:col-span-9">
-            {/* Hero Verdict Cards */}
+            {/* 4 Clean KPI Cards */}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-              {/* 1. Decode Bottleneck Verdict */}
-              <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3.5">
-                <div className="mb-2 flex items-center justify-between text-[11px] text-slate-400">
-                  <span className="flex items-center gap-1.5">
-                    <Gauge className="h-3.5 w-3.5 text-amber-400" />
-                    {t.decodeBottleneck}
-                  </span>
-                  <span className="font-mono text-slate-500">
+              {/* 1. Decode Bottleneck */}
+              <div className="rounded-xl border border-slate-200 bg-white p-4">
+                <div className="mb-2 flex items-center justify-between text-xs text-slate-500">
+                  <span>{t.decodeBottleneck}</span>
+                  <span className="font-mono text-[11px] text-slate-400">
                     B*={Number.isFinite(result.criticalBatchSize) ? result.criticalBatchSize : '∞'}
                   </span>
                 </div>
                 <div className={`mb-2 inline-block rounded-md border px-2 py-0.5 text-xs font-semibold ${decodeStyle.badge}`}>
                   {getBottleneckLabel(result.decode.bottleneck, lang)}
                 </div>
-                <div className="flex items-baseline justify-between text-[11px] text-slate-400 tabular-nums">
-                  <span>
-                    AI <strong className="text-slate-100">{result.decode.arithmeticIntensity.toFixed(1)}</strong> / {result.hardwareRidgePoint.toFixed(0)}
-                  </span>
-                  <span>
-                    {t.readWeights} {result.decode.weightTrafficSharePct.toFixed(0)}% · KV {result.decode.kvTrafficSharePct.toFixed(0)}%
-                  </span>
+                <div className="text-xs text-slate-500 tabular-nums">
+                  {t.readWeights} <strong className="text-slate-900">{result.decode.weightTrafficSharePct.toFixed(0)}%</strong> · KV <strong className="text-slate-900">{result.decode.kvTrafficSharePct.toFixed(0)}%</strong>
                 </div>
               </div>
 
-              {/* 2. Prefill Bottleneck Verdict */}
-              <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3.5">
-                <div className="mb-2 flex items-center justify-between text-[11px] text-slate-400">
-                  <span className="flex items-center gap-1.5">
-                    <Zap className="h-3.5 w-3.5 text-indigo-400" />
-                    {t.prefillBottleneck}
-                  </span>
-                  <span className="font-mono text-slate-500">
-                    AI {result.prefill.arithmeticIntensity.toFixed(0)}
-                  </span>
-                </div>
-                <div className={`mb-2 inline-block rounded-md border px-2 py-0.5 text-xs font-semibold ${prefillStyle.badge}`}>
-                  {getBottleneckLabel(result.prefill.bottleneck, lang)}
-                </div>
-                <div className="flex items-baseline justify-between text-[11px] text-slate-400 tabular-nums">
-                  <span>
-                    {t.ttftLabel}: <strong className="text-slate-100">{formatMs(result.prefill.stepTimeMs)}</strong>
-                  </span>
-                  <span>{formatTps(result.prefill.throughputTokPerSec)} tok/s</span>
-                </div>
-              </div>
-
-              {/* 3. KV Cache Footprint */}
-              <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3.5">
-                <div className="mb-1.5 flex items-center justify-between text-[11px] text-slate-400">
-                  <span className="flex items-center gap-1.5">
-                    <Database className="h-3.5 w-3.5 text-amber-400" />
-                    {t.kvCacheCard}
-                  </span>
-                  <span className="font-mono text-amber-300/80">
+              {/* 2. KV Cache */}
+              <div className="rounded-xl border border-slate-200 bg-white p-4">
+                <div className="mb-1.5 flex items-center justify-between text-xs text-slate-500">
+                  <span>{t.kvCacheCard}</span>
+                  <span className="font-mono text-[11px] text-slate-400">
                     {formatBytes(result.vram.kvPerTokenBytes)}/tok
                   </span>
                 </div>
-                <div className="mb-1 text-xl font-bold text-amber-300 tabular-nums">
-                  {formatGB(result.vram.kvCachePerGpuGB)}{' '}
-                  <span className="text-xs font-normal text-slate-400">/ {t.perGpu}</span>
+                <div className="mb-1 text-2xl font-semibold tracking-tight text-slate-900 tabular-nums">
+                  {formatGB(result.vram.kvCachePerGpuGB)}
+                  <span className="ml-1 text-xs font-normal text-slate-400">/ {t.perGpu}</span>
                 </div>
-                <div className="flex justify-between text-[11px] text-slate-400 tabular-nums">
-                  <span>
-                    {t.clusterTotal}: <strong className="text-slate-200">{formatGB(result.vram.kvCacheTotalGB)}</strong>
-                  </span>
-                  <span>
-                    Max B: <strong className="text-slate-200">{result.vram.maxBatchSizeFit}</strong>
-                  </span>
+                <div className="text-xs text-slate-500 tabular-nums">
+                  {t.clusterTotal}: <strong className="text-slate-800">{formatGB(result.vram.kvCacheTotalGB)}</strong>
                 </div>
               </div>
 
-              {/* 4. VRAM Status & Decode Throughput */}
+              {/* 3. VRAM Total */}
               <div
-                className={`rounded-xl border p-3.5 ${
+                className={`rounded-xl border p-4 ${
                   result.vram.isOOM
-                    ? 'border-rose-500/50 bg-rose-950/25'
-                    : 'border-slate-800 bg-slate-900/80'
+                    ? 'border-rose-200 bg-rose-50/40'
+                    : 'border-slate-200 bg-white'
                 }`}
               >
-                <div className="mb-1.5 flex items-center justify-between text-[11px] text-slate-400">
-                  <span className="flex items-center gap-1.5">
-                    <Activity className="h-3.5 w-3.5 text-emerald-400" />
-                    {t.vramStatusCard}
-                  </span>
-                  <span className={result.vram.isOOM ? 'font-bold text-rose-400' : 'text-emerald-400'}>
+                <div className="mb-1.5 flex items-center justify-between text-xs text-slate-500">
+                  <span>{lang === 'zh' ? '单卡总显存' : 'VRAM / GPU'}</span>
+                  <span className={`font-medium tabular-nums ${result.vram.isOOM ? 'text-rose-600' : 'text-emerald-600'}`}>
                     {result.vram.utilizationPct.toFixed(0)}%
                   </span>
                 </div>
-                <div className="mb-1 text-xl font-bold tabular-nums">
-                  <span className={result.vram.isOOM ? 'text-rose-400' : 'text-slate-100'}>
+                <div className="mb-1 text-2xl font-semibold tracking-tight tabular-nums">
+                  <span className={result.vram.isOOM ? 'text-rose-600' : 'text-slate-900'}>
                     {formatGB(result.vram.totalUsedPerGpuGB)}
-                  </span>{' '}
-                  <span className="text-xs font-normal text-slate-400">/ {hw.vramGB} GB</span>
+                  </span>
+                  <span className="ml-1 text-xs font-normal text-slate-400">/ {hw.vramGB} GB</span>
                 </div>
-                <div className="flex justify-between text-[11px] text-slate-400 tabular-nums">
-                  <span>
-                    TPOT <strong className="text-slate-200">{formatMs(result.decode.stepTimeMs)}</strong>
+                <div className="text-xs text-slate-500 tabular-nums">
+                  {t.maxBatchFit}: <strong className="text-slate-800">{result.vram.maxBatchSizeFit}</strong>
+                </div>
+              </div>
+
+              {/* 4. Speed & Latency */}
+              <div className="rounded-xl border border-slate-200 bg-white p-4">
+                <div className="mb-1.5 flex items-center justify-between text-xs text-slate-500">
+                  <span>{lang === 'zh' ? '推理吞吐 & 延迟' : 'Speed & Latency'}</span>
+                  <span className="font-mono text-[11px] text-slate-400">
+                    TTFT {formatMs(result.prefill.stepTimeMs)}
                   </span>
-                  <span className="text-emerald-300">
-                    {formatTps(result.decode.throughputTokPerSec)} tok/s
-                  </span>
+                </div>
+                <div className="mb-1 text-2xl font-semibold tracking-tight text-slate-900 tabular-nums">
+                  {formatTps(result.decode.throughputTokPerSec)}
+                  <span className="ml-1 text-xs font-normal text-slate-400">tok/s</span>
+                </div>
+                <div className="text-xs text-slate-500 tabular-nums">
+                  TPOT <strong className="text-slate-800">{formatMs(result.decode.stepTimeMs)}</strong> · {result.decode.perUserTokPerSec.toFixed(1)} tok/s/u
                 </div>
               </div>
             </div>
 
-            {/* Warnings Strip */}
+            {/* Warnings (only when present, subtle light amber) */}
             {result.warnings.length > 0 && (
-              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5">
-                <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-amber-300">
-                  <AlertTriangle className="h-3.5 w-3.5" />
-                  {t.warningsTitle}
-                </div>
-                <ul className="space-y-0.5 text-xs text-amber-100/90">
+              <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/60 px-4 py-3 text-xs text-amber-900">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                <ul className="space-y-0.5">
                   {result.warnings.map((w, i) => (
-                    <li key={i}>• {w[lang]}</li>
+                    <li key={i}>{w[lang]}</li>
                   ))}
                 </ul>
               </div>
             )}
 
-            {/* VRAM & KV Cache Breakdown */}
+            {/* VRAM & KV Cache Bar */}
             <VramBreakdownCard
               result={result}
               model={model}
@@ -346,28 +315,51 @@ export default function App() {
               lang={lang}
             />
 
-            {/* Roofline Chart */}
-            <RooflineChart result={result} batchSweep={batchSweep} lang={lang} />
+            {/* Unified Tabbed Analysis Panel */}
+            <div className="rounded-xl border border-slate-200 bg-white">
+              <div className="flex flex-wrap items-center gap-1 border-b border-slate-200 px-4 pt-3">
+                {tabs.map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`-mb-px border-b-2 px-3 pb-2.5 text-xs font-medium transition ${
+                      activeTab === tab.id
+                        ? 'border-blue-600 text-blue-600'
+                        : 'border-transparent text-slate-500 hover:text-slate-900'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
 
-            {/* Phase Comparison: Decode vs Prefill Traffic & Latency */}
-            <BottleneckPanel result={result} model={model} lang={lang} />
-
-            {/* Sensitivity Sweep Charts */}
-            <SweepChart
-              result={result}
-              batchSweep={batchSweep}
-              seqSweep={seqSweep}
-              currentBatch={workload.batchSize}
-              lang={lang}
-            />
-
-            {/* Formula Inspector */}
-            <FormulaInspector
-              result={result}
-              model={model}
-              workload={workload}
-              lang={lang}
-            />
+              <div className="p-5">
+                {activeTab === 'roofline' && (
+                  <RooflineChart result={result} batchSweep={batchSweep} lang={lang} />
+                )}
+                {activeTab === 'phases' && (
+                  <BottleneckPanel result={result} model={model} lang={lang} />
+                )}
+                {activeTab === 'sweep' && (
+                  <SweepChart
+                    result={result}
+                    batchSweep={batchSweep}
+                    seqSweep={seqSweep}
+                    currentBatch={workload.batchSize}
+                    lang={lang}
+                  />
+                )}
+                {activeTab === 'formulas' && (
+                  <FormulaInspector
+                    result={result}
+                    model={model}
+                    workload={workload}
+                    lang={lang}
+                  />
+                )}
+              </div>
+            </div>
           </div>
         </div>
       </main>
