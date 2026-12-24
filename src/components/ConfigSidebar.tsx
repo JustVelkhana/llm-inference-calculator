@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ChevronDown, ChevronRight, SlidersHorizontal } from 'lucide-react';
 import { HARDWARE_PRESETS, MODEL_PRESETS } from '../engine/presets';
 import { HardwareSpec, ModelSpec, PrecisionType, WorkloadConfig } from '../engine/types';
@@ -52,17 +52,44 @@ export const ConfigSidebar: React.FC<ConfigSidebarProps> = ({
   const [showHwCustom, setShowHwCustom] = useState(false);
   const [showModelCustom, setShowModelCustom] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [isDraggingBatch, setIsDraggingBatch] = useState(false);
+  const [batchText, setBatchText] = useState(String(workload.batchSize));
+
+  useEffect(() => {
+    setBatchText(String(workload.batchSize));
+  }, [workload.batchSize]);
 
   const BATCH_STOPS = [1, 4, 8, 16, 32, 64, 128, 256, 512];
+  const maxBatchIdx = BATCH_STOPS.length - 1;
 
-  // Nearest slider index for display (handles manual non-stop values cleanly)
-  const nearestBatchIdx = BATCH_STOPS.reduce(
-    (bestIdx, val, idx) =>
-      Math.abs(val - workload.batchSize) < Math.abs(BATCH_STOPS[bestIdx] - workload.batchSize)
-        ? idx
-        : bestIdx,
-    0
-  );
+  // Piecewise-linear mapping so manual values (e.g. 2, 3, 5, 24, 48) glide smoothly between stops
+  const batchToSliderPos = (b: number): number => {
+    if (b <= BATCH_STOPS[0]) return 0;
+    if (b >= BATCH_STOPS[maxBatchIdx]) return maxBatchIdx;
+    for (let i = 0; i < maxBatchIdx; i++) {
+      const lo = BATCH_STOPS[i];
+      const hi = BATCH_STOPS[i + 1];
+      if (b >= lo && b <= hi) {
+        return i + (b - lo) / (hi - lo);
+      }
+    }
+    return 0;
+  };
+
+  const sliderPosToBatch = (pos: number): number => {
+    const clamped = Math.max(0, Math.min(maxBatchIdx, pos));
+    const nearest = Math.round(clamped);
+    // Gentle magnetic snap onto common stops
+    if (Math.abs(clamped - nearest) < 0.14) {
+      return BATCH_STOPS[nearest];
+    }
+    const i = Math.min(maxBatchIdx - 1, Math.floor(clamped));
+    const frac = clamped - i;
+    return Math.max(1, Math.round(BATCH_STOPS[i] + frac * (BATCH_STOPS[i + 1] - BATCH_STOPS[i])));
+  };
+
+  const sliderPos = batchToSliderPos(workload.batchSize);
+  const sliderFrac = sliderPos / maxBatchIdx;
 
   // Group presets by family/vendor preserving defined order
   const hwGroups = Array.from(
@@ -533,32 +560,63 @@ export const ConfigSidebar: React.FC<ConfigSidebarProps> = ({
                 type="number"
                 min={1}
                 max={4096}
-                value={workload.batchSize}
+                value={batchText}
                 onChange={(e) => {
-                  const v = parseInt(e.target.value, 10);
-                  if (!Number.isNaN(v)) updateWorkload({ batchSize: Math.max(1, v) });
+                  const raw = e.target.value;
+                  setBatchText(raw);
+                  const v = parseInt(raw, 10);
+                  if (!Number.isNaN(v) && v >= 1) {
+                    updateWorkload({ batchSize: Math.min(4096, v) });
+                  }
                 }}
+                onBlur={() => setBatchText(String(workload.batchSize))}
                 className="w-16 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-right text-xs font-semibold text-blue-600 tabular-nums outline-none focus:border-blue-500"
               />
             </div>
 
             <div className="px-1">
-              <input
-                type="range"
-                min={0}
-                max={BATCH_STOPS.length - 1}
-                step={1}
-                value={nearestBatchIdx}
-                onChange={(e) => {
-                  const idx = parseInt(e.target.value, 10);
-                  updateWorkload({ batchSize: BATCH_STOPS[idx] ?? 1 });
-                }}
-                className="batch-slider block w-full"
-              />
-              {/* Pixel-aligned tick marks & clickable labels matching 16px thumb centers */}
-              <div className="relative mt-1.5 h-5 select-none">
+              {/* Custom silky-smooth slider visual backed by accessible native range input */}
+              <div className="relative flex h-5 items-center">
+                {/* Base track */}
+                <div className="pointer-events-none h-1 w-full rounded-full bg-slate-200" />
+                {/* Active blue fill */}
+                <div
+                  style={{ width: `calc(8px + (100% - 16px) * ${sliderFrac})` }}
+                  className={`pointer-events-none absolute left-0 h-1 rounded-full bg-blue-600 ${
+                    isDraggingBatch ? '' : 'transition-[width] duration-150 ease-out'
+                  }`}
+                />
+                {/* Smoothly gliding 16px thumb */}
+                <div
+                  style={{ left: `calc(8px + (100% - 16px) * ${sliderFrac})` }}
+                  className={`pointer-events-none absolute h-4 w-4 -translate-x-1/2 rounded-full border-2 border-white bg-blue-600 shadow-sm ring-1 ring-blue-600/20 ${
+                    isDraggingBatch ? 'scale-110' : 'transition-[left,transform] duration-150 ease-out'
+                  }`}
+                />
+                {/* Native invisible range input for silky mouse/touch/keyboard interaction */}
+                <input
+                  type="range"
+                  min={0}
+                  max={maxBatchIdx}
+                  step={0.01}
+                  value={sliderPos}
+                  onPointerDown={() => setIsDraggingBatch(true)}
+                  onPointerUp={() => setIsDraggingBatch(false)}
+                  onPointerCancel={() => setIsDraggingBatch(false)}
+                  onBlur={() => setIsDraggingBatch(false)}
+                  onChange={(e) => {
+                    const pos = parseFloat(e.target.value);
+                    updateWorkload({ batchSize: sliderPosToBatch(pos) });
+                  }}
+                  aria-label="Batch Size"
+                  className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                />
+              </div>
+
+              {/* Pixel-aligned tick marks & clickable labels matching thumb centers */}
+              <div className="relative mt-1 h-5 select-none">
                 {BATCH_STOPS.map((v, idx) => {
-                  const frac = idx / (BATCH_STOPS.length - 1);
+                  const frac = idx / maxBatchIdx;
                   const isActive = workload.batchSize === v;
                   return (
                     <button
