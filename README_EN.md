@@ -5,8 +5,8 @@
 </p>
 
 <p align="center">
-  <a href="https://justvelkhana.github.io/llm-inference-optimizer-calc/?lang=en">🌐 Live Demo (English)</a> ·
-  <a href="https://justvelkhana.github.io/llm-inference-optimizer-calc/?lang=zh">🚀 在线体验（中文版）</a>
+  <a href="https://justvelkhana.github.io/llm-inference-calculator/?lang=en">🌐 Live Demo (English)</a> ·
+  <a href="https://justvelkhana.github.io/llm-inference-calculator/?lang=zh">🚀 在线体验（中文版）</a>
 </p>
 
 An interactive **VRAM, KV Cache, and Compute/Memory Bottleneck (Roofline) Calculator** built for AI Infra engineers.

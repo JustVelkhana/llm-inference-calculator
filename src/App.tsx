@@ -172,7 +172,7 @@ export default function App() {
               {lang === 'zh' ? 'EN' : '中文'}
             </button>
             <a
-              href="https://github.com/JustVelkhana/llm-inference-optimizer-calc"
+              href="https://github.com/JustVelkhana/llm-inference-calculator"
               target="_blank"
               rel="noreferrer"
               className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"

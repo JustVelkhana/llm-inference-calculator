@@ -5,8 +5,8 @@
 </p>
 
 <p align="center">
-  <a href="https://justvelkhana.github.io/llm-inference-optimizer-calc/?lang=zh">🚀 在线体验（中文版）</a> ·
-  <a href="https://justvelkhana.github.io/llm-inference-optimizer-calc/?lang=en">🌐 Live Demo (English)</a>
+  <a href="https://justvelkhana.github.io/llm-inference-calculator/?lang=zh">🚀 在线体验（中文版）</a> ·
+  <a href="https://justvelkhana.github.io/llm-inference-calculator/?lang=en">🌐 Live Demo (English)</a>
 </p>
 
 一个面向 AI Infra 工程师的交互式大模型推理 **显存（VRAM）、KV Cache 与算力/访存瓶颈（Roofline）优化计算器**。
