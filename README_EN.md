@@ -6,49 +6,42 @@
 
 <p align="center">
   <a href="https://justvelkhana.github.io/llm-inference-calculator/?lang=en">🌐 Live Demo (English)</a> ·
-  <a href="https://justvelkhana.github.io/llm-inference-calculator/?lang=zh">🚀 在线体验（中文版）</a>
+  <a href="https://justvelkhana.github.io/llm-inference-calculator/?lang=zh">🚀 在线打开（中文版）</a>
 </p>
 
-An interactive **VRAM, KV Cache, and Compute/Memory Bottleneck (Roofline) Calculator** built for AI Infra engineers.
+A clean, interactive **VRAM, KV Cache, and Compute vs. Memory-Bandwidth Bottleneck** calculator for LLM inference. Enter your GPU, model, batch size, and sequence length to instantly see whether inference is limited by **reading weights**, **reading KV cache**, or **compute**.
 
-Configure your accelerator hardware, model architecture dimensions, batch size, prefill/decode sequence lengths, quantization formats, and parallelism topology (`TP / PP / EP`) to instantly analyze:
+## Key Features
 
-- **Exact Bottleneck Classification**: Distinguishes **Weight-Read Bound (Memory)**, **KV-Cache-Read Bound (Memory)**, and **Compute-Bound** regimes for both Prefill and Decode, along with the hardware Ridge Point and critical Decode batch size $B^*$.
-- **KV Cache & VRAM Breakdown**: Supports **MHA / GQA / MQA** as well as DeepSeek **MLA (Multi-Head Latent Attention)** compressed latent caching, reporting per-token KV size, per-request peak KV, per-GPU/cluster VRAM usage, max batch size before OOM, and max context length.
-- **MoE Expected Active Experts Modeling**: Uses the occupancy expectation formula $E_{\text{active}}(B) = E \cdot \left(1 - \left(1 - \frac{k}{E}\right)^B\right)$ to capture how Decode weight reads scale with batch size in sparse MoE models.
-- **Interactive Roofline & Sensitivity Sweeps**: Log-log Roofline chart with Decode batch trajectory, Batch Size throughput/TPOT sweep, and Context Length KV-vs-Weight traffic crossover sweep.
-- **Transparent Formula Audit**: Expandable panel showing the exact substituted first-principles formulas and intermediate numbers.
-- **Bilingual UI & Shareable URLs**: Instant Chinese/English toggle in the header, plus one-click shareable configuration links (`?lang=en` / `?lang=zh`).
+- **Bottleneck Classification**: Identifies **Weight-Read Bound**, **KV-Cache-Read Bound**, and **Compute-Bound** regimes for both Prefill and Decode, along with critical batch size `B*` and an interactive Roofline chart.
+- **VRAM & KV Cache Breakdown**: Supports MHA / GQA / DeepSeek MLA and MoE models, showing per-GPU & cluster memory, KV cache size, max batch/context fit, and OOM alerts.
+- **Built-in Presets + Full Customization**: Includes H100 / H200 / H20 / B200 / A100 / 4090 / 5090 / MI300X / Ascend 910B3 and Llama-3.1 / Qwen2.5 / Qwen3 / DeepSeek-V3 presets, with every parameter editable.
+- **Bilingual & Shareable**: Instant English/Chinese switch in the top bar and one-click shareable configuration URLs.
 
-## Built-in Presets
+## How to Use
 
-| Category | Presets (all parameters fully editable) |
-| :--- | :--- |
-| **Accelerators** | NVIDIA H100 SXM (80GB), H200 SXM (141GB), H20 (96GB / 141GB), B200 SXM (192GB), A100 SXM (80GB), L40S (48GB), RTX 4090 (24GB), RTX 5090 (32GB), AMD MI300X (192GB), Huawei Ascend 910B3 (64GB) |
-| **LLM Models** | Llama-3.1 (8B / 70B / 405B), Qwen2.5 (7B / 32B / 72B), Qwen3-235B-A22B (MoE), DeepSeek-V3 / R1 (671B MLA+MoE), Mixtral-8x7B |
-| **Precision & Parallelism** | `BF16/FP16`, `FP8`, `INT8`, `INT4 (AWQ/GPTQ)`, `FP4` with decoupled weight & compute precision (e.g., `W4A16`); `TP / PP / EP` and `MLA DP-Attention` |
+### 1. Quick Start (3 Steps)
+1. **Pick a Scenario or Preset**: Click any preset chip at the top for an instant example, or select your **GPU**, **Parallelism (`TP / PP / EP`)**, and **Model** on the left sidebar.
+2. **Configure Workload**: Adjust **Batch Size**, **Input Length (`S_in`)**, **Output Length (`S_out`)**, and precision (`BF16`, `FP8`, `INT4` / `W4A16`).
+3. **Inspect Results**:
+   - The 4 top cards summarize **Decode Bottleneck**, **KV Cache Footprint**, **Per-GPU VRAM**, and **Throughput / Latency (`TPOT` / `TTFT`)**.
+   - Use the tabs below to switch between the **Roofline Chart**, **Prefill vs Decode Breakdown**, **Batch / Context Sensitivity Sweeps**, and **Calculation Details**.
 
-## First-Principles Formulas
+### 2. Custom Hardware & Model Dimensions
+- Expand **Custom Hardware & MFU/MBU** to edit VRAM, HBM bandwidth, peak TFLOPS, or switch from theoretical peak to practical utilization (e.g., 60% MFU / 80% MBU).
+- Expand **Custom Dimensions** to edit layers, hidden size, GQA/MLA dimensions, and MoE expert counts.
 
-1. **KV Cache Bytes per Token**
-   - GQA / MHA / MQA: $$\text{KV}_{\text{tok}} = 2 \times L \times n_{kv} \times d_h \times \text{bytes}_{kv}$$
-   - MLA (DeepSeek-V2 / V3 / R1): $$\text{KV}_{\text{tok}} = L \times (d_c + d_R) \times \text{bytes}_{kv}$$
-2. **Hardware Ridge Point**
-   $$\text{Ridge} = \frac{\text{Effective TFLOPS}}{\text{Effective HBM BW (TB/s)}} \quad (\text{FLOPs / Byte})$$
-3. **Arithmetic Intensity & Bottleneck Rule**
-   $$\text{AI} = \frac{\text{FLOPs}_{\text{per GPU}}}{\text{Bytes}_{\text{weights}} + \text{Bytes}_{\text{kv}} + \text{Bytes}_{\text{act}}}$$
-   - $\text{AI} \ge \text{Ridge}$: **Compute-Bound**
-   - $\text{AI} < \text{Ridge}$: **Memory-Bandwidth Bound**, further split into **Weight-Read Bound** vs **KV-Cache-Read Bound** based on HBM traffic share.
+### 3. Reading the Bottleneck & Optimization Tips
 
-## Local Development
+| Verdict | What It Means | Typical Optimizations |
+| :--- | :--- | :--- |
+| **Weight-Read Bound** | Typical small-batch Decode; Tensor Cores are idle waiting on weight reads | Increase batch size, quantize weights (`FP8` / `W4A16`), use higher-HBM-bandwidth GPUs |
+| **KV-Cache-Read Bound** | Long context or high concurrency; KV reads dominate HBM traffic | Enable KV cache quantization (`FP8` / `INT8`), use GQA/MLA models, enable prefix caching |
+| **Compute-Bound** | Arithmetic intensity exceeds hardware ridge point (typical in Prefill or low-TFLOPS GPUs like H20) | Use native `FP8`/`FP4` Tensor Cores, increase TP, or adopt Prefill-Decode disaggregation |
+
+## Run Locally
 
 ```bash
 npm install
-npm run dev      # Start local dev server
-npm test         # Run unit tests (Vitest)
-npm run build    # Build production bundle
+npm run dev
 ```
-
-## Deployment
-
-Includes `.github/workflows/deploy.yml` to automatically run unit tests and deploy to GitHub Pages on every push to `main`.

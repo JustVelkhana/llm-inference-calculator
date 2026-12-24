@@ -5,50 +5,43 @@
 </p>
 
 <p align="center">
-  <a href="https://justvelkhana.github.io/llm-inference-calculator/?lang=zh">🚀 在线体验（中文版）</a> ·
+  <a href="https://justvelkhana.github.io/llm-inference-calculator/?lang=zh">🚀 在线打开（中文版）</a> ·
   <a href="https://justvelkhana.github.io/llm-inference-calculator/?lang=en">🌐 Live Demo (English)</a>
 </p>
 
-一个面向 AI Infra 工程师的交互式大模型推理 **显存（VRAM）、KV Cache 与算力/访存瓶颈（Roofline）优化计算器**。
+一款轻量、直观的大模型推理 **显存、KV Cache 与算力/访存瓶颈** 在线计算工具。输入芯片、模型、Batch 与序列长度，即可快速判断推理卡在**读权重**、**读 KV Cache** 还是**算力**，并评估显存上限与最优并发。
 
-输入硬件设备、模型维度、Batch Size、输入/输出序列长度、量化精度以及并行切分（TP / PP / EP），实时输出：
+## 主要功能
 
-- **推理瓶颈精确判定**：区分 **读权重瓶颈（Weight-Read Bound）**、**读 KV Cache 瓶颈（KV-Read Bound）** 与 **算力瓶颈（Compute-Bound）**，计算硬件拐点（Ridge Point）与 Decode 算力临界并发数 $B^*$。
-- **KV Cache 显存拆解**：完整支持 **MHA / GQA / MQA** 及 DeepSeek **MLA（Multi-Head Latent Attention）** 潜在压缩缓存公式，自动计算单 Token KV、单请求峰值 KV、单卡/集群总显存、显存上限最大 Batch、最大上下文长度及 OOM 预警。
-- **MoE 稀疏专家真实访存建模**：基于期望激活专家公式 $E_{\text{active}}(B) = E \cdot \left(1 - \left(1 - \frac{k}{E}\right)^B\right)$，刻画 Decode 阶段随并发增大带来的权重访存激增现象。
-- **Roofline 屋顶线与敏感性扫描**：交互式对数坐标 Roofline 图（含 Decode Batch 轨迹）、Batch Size 吞吐/TPOT 扫描曲线、上下文长度 KV 访存占比交叉曲线。
-- **全透明公式审计**：可随时展开查看每一步代入数值的第一性原理计算过程。
-- **中英文双语界面 & URL 一键分享**：右上角一键切换中文/英文，支持将当前参数编码至 URL 分享给团队成员。
+- **瓶颈判定**：实时区分 Prefill / Decode 的**读权重瓶颈**、**读 KV 瓶颈**与**算力瓶颈**，给出临界并发 `B*` 与 Roofline 屋顶线图。
+- **显存与 KV Cache 拆解**：支持 MHA / GQA / DeepSeek MLA 与 MoE 模型，计算单卡及集群总显存、KV 占比、最大并发与 OOM 预警。
+- **主流预设 + 全自定义**：内置 H100 / H200 / H20 / B200 / A100 / 4090 / 5090 / MI300X / 昇腾 910B3 与 Llama-3.1 / Qwen2.5 / Qwen3 / DeepSeek-V3 等预设，也支持自定义所有维度。
+- **双语 & 一键分享**：右上角切换中/英文，支持复制链接直接分享当前配置。
 
-## 内置预设
+## 使用教程
 
-| 类别 | 内置列表（均支持完全自定义微调） |
-| :--- | :--- |
-| **主流芯片** | NVIDIA H100 SXM (80G)、H200 SXM (141G)、H20 (96G / 141G)、B200 SXM (192G)、A100 SXM (80G)、L40S (48G)、RTX 4090 (24G)、RTX 5090 (32G)、AMD MI300X (192G)、Huawei Ascend 910B3 (64G) |
-| **主流模型** | Llama-3.1 (8B / 70B / 405B)、Qwen2.5 (7B / 32B / 72B)、Qwen3-235B-A22B (MoE)、DeepSeek-V3 / R1 (671B MLA+MoE)、Mixtral-8x7B |
-| **量化与并行** | `BF16/FP16`、`FP8`、`INT8`、`INT4 (AWQ/GPTQ)`、`FP4`，支持解耦权重精度与计算精度（如 `W4A16`）；支持 `TP / PP / EP` 与 `MLA DP-Attention` |
+### 1. 快速上手（3 步）
+1. **选择预设或场景**：直接点击顶部「典型场景」一键体验，或在左侧依次选择 **GPU 型号**、**并行切分（TP / PP / EP）** 和 **模型**。
+2. **设置推理负载**：拖动 **Batch Size** 滑块，填写输入长度（`S_in`）、输出长度（`S_out`）以及权重/KV 量化精度（如 `BF16`、`FP8`、`INT4`）。
+3. **查看结果与图表**：
+   - 顶部 4 张卡片直接给出 **Decode 瓶颈结论**、**KV Cache 占用**、**单卡总显存** 与 **吞吐 / 延迟（TPOT / TTFT）**。
+   - 下方标签页可切换查看 **Roofline 屋顶线**、**Prefill / Decode 耗时与流量拆解**、**Batch / 上下文长度扫描曲线** 以及 **计算过程详情**。
 
-## 核心计算公式
+### 2. 自定义模型与硬件
+- 点击左侧的 **「自定义硬件参数 & MFU/MBU」**，可修改显存、HBM 带宽、峰值算力，或切换为实际利用率模式（如 MFU 60% / MBU 80%）。
+- 点击 **「自定义模型维度」**，可自由编辑层数、隐藏维度、KV 头数、MLA 压缩维度及 MoE 专家数。
 
-1. **KV Cache 每 Token 显存**
-   - GQA / MHA / MQA：$$\text{KV}_{\text{tok}} = 2 \times L \times n_{kv} \times d_h \times \text{bytes}_{kv}$$
-   - MLA (DeepSeek-V2 / V3 / R1)：$$\text{KV}_{\text{tok}} = L \times (d_c + d_R) \times \text{bytes}_{kv}$$
-2. **硬件屋顶线拐点（Ridge Point）**
-   $$\text{Ridge} = \frac{\text{Effective TFLOPS}}{\text{Effective HBM BW (TB/s)}} \quad (\text{FLOPs / Byte})$$
-3. **计算强度（Arithmetic Intensity）与瓶颈判定**
-   $$\text{AI} = \frac{\text{FLOPs}_{\text{per GPU}}}{\text{Bytes}_{\text{weights}} + \text{Bytes}_{\text{kv}} + \text{Bytes}_{\text{act}}}$$
-   - $\text{AI} \ge \text{Ridge}$：**算力瓶颈（Compute-Bound）**
-   - $\text{AI} < \text{Ridge}$：**访存瓶颈（Memory-Bandwidth Bound）**，按 $\text{Bytes}_{\text{weights}}$ 与 $\text{Bytes}_{\text{kv}}$ 占比进一步区分 **读权重瓶颈** 与 **读 KV Cache 瓶颈**。
+### 3. 如何看懂瓶颈并做优化？
 
-## 本地开发与测试
+| 判定结果 | 含义 | 常见优化方向 |
+| :--- | :--- | :--- |
+| **读权重瓶颈** | 小并发 Decode 典型状态，算力大量闲置，时间花在搬运权重 | 增大 Batch Size、权重量化（FP8 / W4A16）、选用更高 HBM 带宽的卡 |
+| **读 KV Cache 瓶颈** | 长上下文或大并发下，读 KV 流量超过读权重 | 开启 KV Cache 量化（FP8 / INT8）、采用 GQA / MLA 模型、启用 Prefix Caching |
+| **算力瓶颈** | 计算强度超过硬件拐点（常见于 Prefill 或 H20 等低算力卡） | 开启 FP8/FP4 Tensor Core、增加 TP 切分、或做 PD 分离部署 |
+
+## 本地运行
 
 ```bash
 npm install
-npm run dev      # 启动本地开发服务器
-npm test         # 运行核心公式单元测试 (Vitest)
-npm run build    # 构建生产包
+npm run dev
 ```
-
-## 自动部署
-
-仓库内置 `.github/workflows/deploy.yml`，推送至 `main` 分支后自动运行单元测试并构建部署至 GitHub Pages。
