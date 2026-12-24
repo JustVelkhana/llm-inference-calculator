@@ -5,8 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://justvelkhana.github.io/llm-inference-calculator/?lang=en">🌐 Live Demo (English)</a> ·
-  <a href="https://justvelkhana.github.io/llm-inference-calculator/?lang=zh">🚀 在线打开（中文版）</a>
+  <a href="https://justvelkhana.github.io/llm-inference-calculator/?lang=en">🌐 Live Demo</a>
 </p>
 
 A clean, interactive **VRAM, KV Cache, and Compute vs. Memory-Bandwidth Bottleneck** calculator for LLM inference. Enter your GPU, model, batch size, and sequence length to instantly see whether inference is limited by **reading weights**, **reading KV cache**, or **compute**.

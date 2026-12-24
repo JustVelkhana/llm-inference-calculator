@@ -5,8 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://justvelkhana.github.io/llm-inference-calculator/?lang=zh">🚀 在线打开（中文版）</a> ·
-  <a href="https://justvelkhana.github.io/llm-inference-calculator/?lang=en">🌐 Live Demo (English)</a>
+  <a href="https://justvelkhana.github.io/llm-inference-calculator/">🚀 在线打开</a>
 </p>
 
 一款轻量、直观的大模型推理 **显存、KV Cache 与算力/访存瓶颈** 在线计算工具。输入芯片、模型、Batch 与序列长度，即可快速判断推理卡在**读权重**、**读 KV Cache** 还是**算力**，并评估显存上限与最优并发。
