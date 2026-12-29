@@ -19,9 +19,12 @@
 ## ✨ Key Features
 
 - **🔍 Bottleneck Verdict & Roofline**: Classifies **Weight-Read Bound**, **KV-Cache-Read Bound**, and **Compute-Bound** regimes with hardware Ridge Point, critical Decode batch size `B*`, and an interactive Roofline chart.
-- **📦 VRAM & KV Cache Breakdown**: Supports **MHA / GQA / DeepSeek MLA** and **sparse MoE** models, reporting per-GPU weights, KV cache, activations, max feasible batch size, and OOM alerts.
+- **📦 VRAM & KV Cache Breakdown**: Supports **MHA / GQA / DeepSeek MLA / Hybrid SWA / Hybrid Linear Attention (GLA / MiniMax)** and **sparse MoE** models, reporting per-GPU weights, KV cache, activations, max feasible batch size, and OOM alerts.
+- **🚀 Frontier Optimization Modeling**: Models **Speculative Decoding / DeepSeek MTP** (draft steps `K` and acceptance rate `α` lifting Decode arithmetic intensity & TPOT) and **Prefix Caching** (TTFT speedup + cross-batch CoW KV memory savings).
+- **⚖️ A/B Multi-Scheme Compare & $/1M Token Cost**: Compare up to 4 deployment configs side by side (e.g., `8×H20 vs 4×H100`, `BF16 vs FP8 vs W4A16`) with editable GPU hourly rates and automatic **$/1M output tokens** winner badges.
+- **📥 Hugging Face `config.json` Import**: Enter any HF repo ID to fetch `config.json` automatically (with `hf-mirror` fallback) or paste raw JSON to auto-detect GQA / MLA / MoE / SWA / Linear Hybrid models.
 - **🧭 SLA Inverse Optimizer & PD Disaggregation Planner**: Enter target QPS and TTFT / TPOT SLAs to automatically search optimal parallelism & batch size, compute **Prefill nodes, Decode nodes, and P:D ratio**, and compare against colocated serving.
-- **⚡ Curated Presets + Full Customization**: Built-in data center & consumer GPUs, 16 representative open-source LLMs, plus two rows of one-click scenarios covering both cluster serving and single-GPU `W4A16` local deployment.
+- **⚡ Curated Presets + Full Customization**: Built-in data center & consumer GPUs, 19 representative open-source LLMs (incl. Hybrid SWA / GLA / MiniMax), plus two rows of one-click scenarios covering both cluster serving and single-GPU `W4A16` local deployment.
 - **🖼️ One-Click Visual Report Card**: Click **Report** in the top bar for a plain-language deployment summary (fluency grade, per-user & total speed, memory breakdown, and practical tips) that you can **save as a crisp PNG image**, **copy to clipboard**, or **print to PDF**.
 - **🌐 Bilingual & Shareable**: Instant English/Chinese toggle in the header and one-click shareable configuration URLs.
 
@@ -76,7 +79,7 @@ When you have production latency SLAs and traffic targets and want to answer **"
 | :--- | :--- |
 | **Consumer / Local** | RTX 3060 (12G) · 3090 (24G) · 4060 Ti (16G) · 4070 Ti Super · 4080 Super · 4090 (24G) · 5070 Ti · 5080 · 5090 (32G) · RX 7900 XTX · Apple M4 Max (128G) |
 | **Data Center** | NVIDIA A100 · L40S · H20 (96G / 141G) · H100 · H200 · B200 · AMD MI300X · Huawei Ascend 910B3 |
-| **Open LLMs (16)** | Llama-3.2 / 3.1 / 4-Scout · Qwen2.5 / Qwen3 (MoE) · DeepSeek-V2-Lite / V3 & R1 (MLA+MoE) · Gemma-2 / 3 · Mistral / Mixtral · GLM-4 |
+| **Open LLMs (19)** | Llama-3.2 / 3.1 / 4-Scout · Qwen2.5 / Qwen3 (MoE) · DeepSeek-V2-Lite / V3 & R1 (MLA+MoE) · Gemma-2 / 3 (incl. 5:1 SWA) · Mistral / Mixtral · GLM-4 · GLA-Hybrid-7B · MiniMax-Text-01 (Lightning+MoE) · Any HF `config.json` Import |
 
 ---
 

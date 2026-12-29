@@ -6,6 +6,7 @@ import {
   FileText,
   Github,
   Languages,
+  Layers,
   Share2,
 } from 'lucide-react';
 import {
@@ -33,9 +34,11 @@ import {
 import { SweepChart } from './components/SweepChart';
 import { FormulaInspector } from './components/FormulaInspector';
 import { SlaPdPlanner } from './components/SlaPdPlanner';
+import { ComparePanel } from './components/ComparePanel';
+import { HfImportModal } from './components/HfImportModal';
 import { ReportModal } from './components/ReportModal';
 
-type AnalysisTab = 'roofline' | 'phases' | 'sweep' | 'planner' | 'formulas';
+type AnalysisTab = 'roofline' | 'phases' | 'sweep' | 'planner' | 'compare' | 'formulas';
 
 function loadInitialState(): {
   hw: HardwareSpec;
@@ -64,6 +67,10 @@ function loadInitialState(): {
       ...(params.get('wp') ? { weightPrecision: params.get('wp') as WorkloadConfig['weightPrecision'] } : {}),
       ...(params.get('kvp') ? { kvPrecision: params.get('kvp') as WorkloadConfig['kvPrecision'] } : {}),
       ...(params.get('cp') ? { computePrecision: params.get('cp') as WorkloadConfig['computePrecision'] } : {}),
+      ...(params.get('pc') ? { prefixCacheHitPct: Math.max(0, Math.min(95, Number(params.get('pc')))) } : {}),
+      ...(params.get('spec') === '1' ? { speculativeEnabled: true } : {}),
+      ...(params.get('k') ? { speculativeSteps: Math.max(1, Math.min(8, Number(params.get('k')))) } : {}),
+      ...(params.get('alpha') ? { speculativeAcceptRate: Math.max(0.1, Math.min(0.99, Number(params.get('alpha')))) } : {}),
     };
     return { hw: { ...hw }, model: { ...model }, workload, lang };
   } catch {
@@ -84,6 +91,7 @@ export default function App() {
   const [workload, setWorkload] = useState<WorkloadConfig>(initial.workload);
   const [activeTab, setActiveTab] = useState<AnalysisTab>('roofline');
   const [reportOpen, setReportOpen] = useState(false);
+  const [hfModalOpen, setHfModalOpen] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const t = TEXT[lang];
@@ -124,6 +132,20 @@ export default function App() {
     url.searchParams.set('wp', workload.weightPrecision);
     url.searchParams.set('kvp', workload.kvPrecision);
     url.searchParams.set('cp', workload.computePrecision);
+    if ((workload.prefixCacheHitPct ?? 0) > 0) {
+      url.searchParams.set('pc', String(workload.prefixCacheHitPct));
+    } else {
+      url.searchParams.delete('pc');
+    }
+    if (workload.speculativeEnabled) {
+      url.searchParams.set('spec', '1');
+      url.searchParams.set('k', String(workload.speculativeSteps ?? 3));
+      url.searchParams.set('alpha', String(workload.speculativeAcceptRate ?? 0.75));
+    } else {
+      url.searchParams.delete('spec');
+      url.searchParams.delete('k');
+      url.searchParams.delete('alpha');
+    }
     url.searchParams.set('lang', lang);
     window.history.replaceState({}, '', url.toString());
     navigator.clipboard?.writeText(url.toString());
@@ -138,11 +160,23 @@ export default function App() {
     { id: 'phases', label: lang === 'zh' ? 'Prefill / Decode 拆解' : 'Prefill vs Decode' },
     { id: 'sweep', label: lang === 'zh' ? 'Batch / 长度扫描' : 'Sensitivity Sweep' },
     { id: 'planner', label: lang === 'zh' ? 'SLA 寻优 & PD 分离' : 'SLA & PD Planner' },
+    { id: 'compare', label: lang === 'zh' ? 'A/B 方案对比 & 成本' : 'A/B Compare & Cost' },
     { id: 'formulas', label: lang === 'zh' ? '计算公式' : 'Formulas' },
   ];
 
   const handleApplyPlannerPatch = (patch: Partial<WorkloadConfig>) => {
     setWorkload((prev) => ({ ...prev, ...patch }));
+    setActiveTab('roofline');
+  };
+
+  const handleApplyCompareScheme = (
+    nextHw: HardwareSpec,
+    nextModel: ModelSpec,
+    nextWorkload: WorkloadConfig
+  ) => {
+    setHw({ ...nextHw });
+    setModel({ ...nextModel });
+    setWorkload({ ...nextWorkload });
     setActiveTab('roofline');
   };
 
@@ -165,6 +199,16 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2">
+            <a
+              href="https://justvelkhana.github.io/llm-engine-simulator/"
+              target="_blank"
+              rel="noreferrer"
+              className="hidden items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50/70 px-2.5 py-1.5 text-xs font-medium text-indigo-700 transition hover:bg-indigo-100 sm:flex"
+              title={lang === 'zh' ? '配套项目：vLLM 调度 & PagedAttention 交互式模拟器' : 'Companion: vLLM Engine & PagedAttention Interactive Simulator'}
+            >
+              <Layers className="h-3.5 w-3.5" />
+              {lang === 'zh' ? '引擎模拟器' : 'Engine Sim'}
+            </a>
             <button
               type="button"
               onClick={() => setReportOpen(true)}
@@ -249,6 +293,7 @@ export default function App() {
               setModel={setModel}
               workload={workload}
               setWorkload={setWorkload}
+              onOpenHfImport={() => setHfModalOpen(true)}
               lang={lang}
             />
           </div>
@@ -329,6 +374,20 @@ export default function App() {
                 </div>
                 <div className="text-xs text-slate-500 tabular-nums">
                   TPOT <strong className="text-slate-800">{formatMs(result.decode.stepTimeMs)}</strong> · {result.decode.perUserTokPerSec.toFixed(1)} tok/s/u
+                  {(result.speculative.enabled || result.prefixCache.hitPct > 0) && (
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {result.speculative.enabled && (
+                        <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700">
+                          MTP {result.speculative.speedupVsBaseline.toFixed(2)}×
+                        </span>
+                      )}
+                      {result.prefixCache.hitPct > 0 && (
+                        <span className="rounded bg-teal-50 px-1.5 py-0.5 text-[10px] font-medium text-teal-700">
+                          Prefix {result.prefixCache.ttftSpeedup.toFixed(1)}× TTFT
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -397,6 +456,15 @@ export default function App() {
                     lang={lang}
                   />
                 )}
+                {activeTab === 'compare' && (
+                  <ComparePanel
+                    currentHw={hw}
+                    currentModel={model}
+                    currentWorkload={workload}
+                    onApplyScheme={handleApplyCompareScheme}
+                    lang={lang}
+                  />
+                )}
                 {activeTab === 'formulas' && (
                   <FormulaInspector
                     result={result}
@@ -418,6 +486,13 @@ export default function App() {
         model={model}
         workload={workload}
         result={result}
+        lang={lang}
+      />
+
+      <HfImportModal
+        open={hfModalOpen}
+        onClose={() => setHfModalOpen(false)}
+        onImport={(imported) => setModel(imported)}
         lang={lang}
       />
     </div>

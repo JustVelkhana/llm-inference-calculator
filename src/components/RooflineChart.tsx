@@ -266,7 +266,15 @@ export const RooflineChart: React.FC<RooflineChartProps> = ({
           >
             <circle cx={decodeX} cy={decodeY} r="10" fill="#f59e0b" opacity="0.18" />
             <circle cx={decodeX} cy={decodeY} r="5.5" fill="#d97706" stroke="#ffffff" strokeWidth="2" />
-            <text x={decodeX} y={decodeY - 12} textAnchor="middle" className="fill-amber-700 text-[10px] font-semibold">
+            <text
+              x={decodeX}
+              y={decodeY - 14}
+              textAnchor="middle"
+              stroke="#ffffff"
+              strokeWidth="3.5"
+              paintOrder="stroke"
+              className="fill-amber-700 text-[10px] font-semibold"
+            >
               Decode ({result.decode.arithmeticIntensity.toFixed(1)})
             </text>
           </g>

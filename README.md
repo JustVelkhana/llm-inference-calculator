@@ -19,9 +19,12 @@
 ## ✨ 核心功能
 
 - **🔍 推理瓶颈判定与 Roofline**：实时区分 **读权重瓶颈**、**读 KV Cache 瓶颈** 与 **算力瓶颈**，给出硬件拐点、Decode 临界并发 `B*` 及交互式 Roofline 屋顶线图。
-- **📦 显存与 KV Cache 拆解**：支持 **MHA / GQA / DeepSeek MLA** 与 **MoE 稀疏专家**，精确拆解单卡权重、KV Cache、激活占用、最大并发 Batch 与 OOM 预警。
+- **📦 显存与 KV Cache 拆解**：支持 **MHA / GQA / DeepSeek MLA / SWA 滑动窗口 / 线性混合注意力（GLA / MiniMax）** 与 **MoE 稀疏专家**，精确拆解单卡权重、KV Cache、激活占用、最大并发 Batch 与 OOM 预警。
+- **🚀 前沿推理加速建模**：支持 **Speculative Decoding / DeepSeek MTP**（接受率 $\alpha$ 与预测步数 $K$ 对算术强度和 TPOT 的拉升）以及 **Prefix Caching**（前缀命中率对 TTFT 加速与跨请求 CoW KV 显存节省）。
+- **⚖️ A/B 多方案对比 & 百万 Token 成本**：并排对比最多 4 套集群/量化/架构方案（如 `8×H20 vs 4×H100`、`BF16 vs FP8 vs W4A16`），自定义卡时薪自动算出 **每百万输出 Token 成本（$/1M tok）** 与最优胜出项。
+- **📥 Hugging Face `config.json` 一键导入**：输入任意 HF 仓库 ID 自动拉取（内置 `hf-mirror` 回退）或直接粘贴 JSON，自动识别 GQA / MLA / MoE / SWA / 线性混合架构。
 - **🧭 SLA 反向寻优 & PD 分离规划**：输入业务 QPS 与 TTFT / TPOT 上限，自动搜索最优并行拓扑与并发，直接算出 **Prefill 节点数、Decode 节点数与 P:D 配比**，并与混部方案对比成本。
-- **⚡ 精选预设 + 全自定义**：内置数据中心卡与民用消费级显卡、16 款代表性开源模型，顶部两行一键场景覆盖集群部署与单卡 W4A16 本地量化。
+- **⚡ 精选预设 + 全自定义**：内置数据中心卡与民用消费级显卡、19 款代表性开源模型（含 Hybrid SWA / GLA / MiniMax），顶部两行一键场景覆盖集群部署与单卡 W4A16 本地量化。
 - **🖼️ 一键生成评估报告图**：配好参数后点击右上角 **「生成报告」**，用通俗易懂的语言总结流畅度评级、单人/多人推理速度、显存分布与实用建议，支持一键 **保存高清 PNG 图片**、**复制图片** 或 **打印导出 PDF**。
 - **🌐 中英双语 & 链接分享**：右上角一键切换中/英文，支持复制链接直接分享当前配置。
 
@@ -76,7 +79,7 @@
 | :--- | :--- |
 | **消费级 / 本地设备** | RTX 3060 (12G) · 3090 (24G) · 4060 Ti (16G) · 4070 Ti Super · 4080 Super · 4090 (24G) · 5070 Ti · 5080 · 5090 (32G) · RX 7900 XTX · Apple M4 Max (128G) |
 | **数据中心卡** | NVIDIA A100 · L40S · H20 (96G / 141G) · H100 · H200 · B200 · AMD MI300X · Huawei Ascend 910B3 |
-| **开源模型（16 款）** | Llama-3.2 / 3.1 / 4-Scout · Qwen2.5 / Qwen3 (MoE) · DeepSeek-V2-Lite / V3 & R1 (MLA+MoE) · Gemma-2 / 3 · Mistral / Mixtral · GLM-4 |
+| **开源模型（19 款）** | Llama-3.2 / 3.1 / 4-Scout · Qwen2.5 / Qwen3 (MoE) · DeepSeek-V2-Lite / V3 & R1 (MLA+MoE) · Gemma-2 / 3 (含 5:1 SWA) · Mistral / Mixtral · GLM-4 · GLA-Hybrid-7B · MiniMax-Text-01 (Lightning+MoE) · 支持任意 HF `config.json` 导入 |
 
 ---
 

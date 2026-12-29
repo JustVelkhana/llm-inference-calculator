@@ -7,7 +7,9 @@ import {
   ParamBreakdown,
   PhaseMetrics,
   PrecisionType,
+  PrefixCacheSummary,
   SeqSweepPoint,
+  SpeculativeSummary,
   VramBreakdown,
   WorkloadConfig,
 } from './types';
@@ -52,6 +54,17 @@ export function getPeakTflopsForPrecision(
 }
 
 /**
+ * Expected accepted tokens per verification step for Speculative Decoding / MTP:
+ * E[tokens] = (1 - alpha^(K+1)) / (1 - alpha)
+ */
+export function computeSpeculativeExpectedTokens(draftSteps: number, acceptRate: number): number {
+  const k = Math.max(1, Math.round(draftSteps));
+  const a = Math.max(0, Math.min(0.9999, acceptRate));
+  if (a >= 0.999) return k + 1;
+  return (1 - Math.pow(a, k + 1)) / (1 - a);
+}
+
+/**
  * Expected number of unique routed experts activated when processing `numTokens` tokens
  * under uniform top-k routing: E * (1 - (1 - k/E)^T).
  */
@@ -65,6 +78,48 @@ export function computeExpectedActiveExperts(
   if (numTokens <= 1) return k;
   const probNotSelected = Math.pow(1 - k / numRoutedExperts, numTokens);
   return numRoutedExperts * (1 - probNotSelected);
+}
+
+/**
+ * Helper to split layers between Global Full Attention and Local SWA / Linear Recurrent layers.
+ */
+export function getHybridLayerCounts(model: ModelSpec): {
+  globalLayers: number;
+  swaLayers: number;
+  linearLayers: number;
+  slidingWindow: number;
+  linearStateDim: number;
+} {
+  const L = Math.max(1, model.numLayers);
+  if (model.attentionType === 'hybrid_swa') {
+    const ratio = Math.max(0, Math.min(1, model.globalAttnLayerRatio ?? 1 / 6));
+    const globalLayers = Math.max(0, Math.min(L, Math.round(L * ratio)));
+    return {
+      globalLayers,
+      swaLayers: L - globalLayers,
+      linearLayers: 0,
+      slidingWindow: Math.max(64, Math.round(model.slidingWindowSize ?? 1024)),
+      linearStateDim: model.headDim,
+    };
+  }
+  if (model.attentionType === 'hybrid_linear') {
+    const ratio = Math.max(0, Math.min(1, model.globalAttnLayerRatio ?? 0.25));
+    const globalLayers = Math.max(0, Math.min(L, Math.round(L * ratio)));
+    return {
+      globalLayers,
+      swaLayers: 0,
+      linearLayers: L - globalLayers,
+      slidingWindow: 0,
+      linearStateDim: Math.max(16, Math.round(model.linearStateDim ?? model.headDim)),
+    };
+  }
+  return {
+    globalLayers: L,
+    swaLayers: 0,
+    linearLayers: 0,
+    slidingWindow: 0,
+    linearStateDim: model.headDim,
+  };
 }
 
 /**
@@ -97,22 +152,28 @@ export function calculateParameters(model: ModelSpec): ParamBreakdown {
 
   const embeddingParams = (tieWordEmbeddings ? 1 : 2) * V * h;
 
-  let attnPerLayer = 0;
+  let attentionParams = 0;
   if (attentionType === 'mla') {
     const qDim = nq * (qkNopeHeadDim + qkRopeHeadDim);
     const qProj = qLoraRank > 0 ? h * qLoraRank + qLoraRank * qDim : h * qDim;
     const kvDown = h * (kvLoraRank + qkRopeHeadDim);
     const kvUp = kvLoraRank * nq * (qkNopeHeadDim + vHeadDim);
     const oProj = nq * vHeadDim * h;
-    attnPerLayer = qProj + kvDown + kvUp + oProj;
+    attentionParams = L * (qProj + kvDown + kvUp + oProj);
+  } else if (attentionType === 'hybrid_linear') {
+    const { globalLayers, linearLayers } = getHybridLayerCounts(model);
+    const stdAttn = h * (nq * dh) + 2 * h * (nkv * dh) + nq * dh * h;
+    // Gated Linear Attention / Lightning / Mamba-2 projection block (~Q, K, V, Gate, Out ~ 4.5 * h * d_inner)
+    const dInner = nq * dh;
+    const linearAttn = 4.5 * h * dInner;
+    attentionParams = globalLayers * stdAttn + linearLayers * linearAttn;
   } else {
     const qProj = h * (nq * dh);
     const kProj = h * (nkv * dh);
     const vProj = h * (nkv * dh);
-    const oProj = (nq * dh) * h;
-    attnPerLayer = qProj + kProj + vProj + oProj;
+    const oProj = nq * dh * h;
+    attentionParams = L * (qProj + kProj + vProj + oProj);
   }
-  const attentionParams = L * attnPerLayer;
 
   const gateMul = mlpGated ? 3 : 2;
   const actualDenseLayers = isMoE ? Math.min(Math.max(0, numDenseLayers), L) : L;
@@ -169,10 +230,12 @@ export function calculateParameters(model: ModelSpec): ParamBreakdown {
 
 /**
  * KV cache bytes per token across all layers (cluster total & per GPU).
+ * Note: For hybrid_swa / hybrid_linear, returns the effective average per-token bytes at the given seqLen.
  */
 export function calculateKvPerTokenBytes(
   model: ModelSpec,
-  workload: WorkloadConfig
+  workload: WorkloadConfig,
+  seqLenOverride?: number
 ): { totalBytes: number; perGpuBytes: number } {
   const kvBytes = getPrecisionBytes(workload.kvPrecision, false);
   const tp = Math.max(1, workload.tpSize);
@@ -180,21 +243,62 @@ export function calculateKvPerTokenBytes(
 
   if (model.attentionType === 'mla') {
     // DeepSeek MLA caches compressed latent c_t^{KV} (kvLoraRank) + decoupled RoPE key k_t^R (qkRopeHeadDim)
-    // No factor of 2!
     const totalBytes = model.numLayers * (model.kvLoraRank + model.qkRopeHeadDim) * kvBytes;
-    // Standard TP replicates latent KV across TP ranks; DP-Attention partitions batch across TP ranks.
     const perGpuBytes = workload.mlaDpAttention
       ? totalBytes / (tp * pp)
       : totalBytes / pp;
     return { totalBytes, perGpuBytes };
   }
 
-  // Standard GQA / MHA / MQA: 2 (K and V) * L * n_kv * d_h * bytes
-  const totalBytes = 2 * model.numLayers * model.numKeyValueHeads * model.headDim * kvBytes;
-  // If TP > numKeyValueHeads, KV heads must be replicated across extra TP ranks
   const kvShardFactor = Math.min(tp, Math.max(1, model.numKeyValueHeads));
+  const perLayerPerTok = 2 * model.numKeyValueHeads * model.headDim * kvBytes;
+
+  if (model.attentionType === 'hybrid_swa') {
+    const { globalLayers, swaLayers, slidingWindow } = getHybridLayerCounts(model);
+    const seq = Math.max(1, seqLenOverride ?? workload.prefillLen + workload.decodeLen);
+    const swaEffectiveFactor = Math.min(seq, slidingWindow) / seq;
+    const totalBytes = (globalLayers + swaLayers * swaEffectiveFactor) * perLayerPerTok;
+    const perGpuBytes = totalBytes / (kvShardFactor * pp);
+    return { totalBytes, perGpuBytes };
+  }
+
+  if (model.attentionType === 'hybrid_linear') {
+    const { globalLayers, linearLayers, linearStateDim } = getHybridLayerCounts(model);
+    const seq = Math.max(1, seqLenOverride ?? workload.prefillLen + workload.decodeLen);
+    // Global layers grow O(S); linear layers hold fixed O(1) recurrent state S_t ∈ R^{n_q × d_h × d_state} per request
+    const globalPerTokTotal = globalLayers * perLayerPerTok;
+    const globalPerTokPerGpu = globalPerTokTotal / (kvShardFactor * pp);
+
+    const linearStatePerReqTotal =
+      linearLayers * model.numAttentionHeads * model.headDim * linearStateDim * kvBytes;
+    const linearStatePerReqPerGpu = linearStatePerReqTotal / (tp * pp);
+
+    return {
+      totalBytes: globalPerTokTotal + linearStatePerReqTotal / seq,
+      perGpuBytes: globalPerTokPerGpu + linearStatePerReqPerGpu / seq,
+    };
+  }
+
+  // Standard GQA / MHA / MQA: 2 (K and V) * L * n_kv * d_h * bytes
+  const totalBytes = model.numLayers * perLayerPerTok;
   const perGpuBytes = totalBytes / (kvShardFactor * pp);
   return { totalBytes, perGpuBytes };
+}
+
+/**
+ * Total KV + recurrent state bytes for a single sequence of length `seqLen`.
+ */
+function calculateSequenceKvBytes(
+  model: ModelSpec,
+  workload: WorkloadConfig,
+  seqLen: number
+): { totalBytes: number; perGpuBytes: number } {
+  const s = Math.max(1, seqLen);
+  const perTok = calculateKvPerTokenBytes(model, workload, s);
+  return {
+    totalBytes: perTok.totalBytes * s,
+    perGpuBytes: perTok.perGpuBytes * s,
+  };
 }
 
 function classifyBottleneck(
@@ -243,7 +347,6 @@ export function calculateInference(
   const tp = Math.max(1, Math.round(workload.tpSize));
   const pp = Math.max(1, Math.round(workload.ppSize));
   const ep = model.isMoE ? Math.max(1, Math.round(workload.epSize)) : 1;
-  // Cluster GPU count: EP typically spans across TP*DP ranks; we treat total GPUs per PP stage as max(TP, EP)
   const gpusPerStage = Math.max(tp, ep);
   const totalGpus = gpusPerStage * pp;
 
@@ -256,26 +359,80 @@ export function calculateInference(
       ? Math.max(1, totalSeqLen)
       : Math.max(1, Math.round(Sin + Sout / 2));
 
+  // Prefix Caching settings
+  const prefixHitPct = Math.max(0, Math.min(95, workload.prefixCacheHitPct ?? 0));
+  const prefixHitRatio = prefixHitPct / 100;
+  const cachedPromptTokens = Math.min(Sin - 1, Math.floor(Sin * prefixHitRatio));
+  const uncachedPromptTokens = Math.max(1, Sin - cachedPromptTokens);
+
+  // Speculative Decoding / MTP settings
+  const specEnabled = Boolean(workload.speculativeEnabled);
+  const specSteps = Math.max(1, Math.min(8, Math.round(workload.speculativeSteps ?? 3)));
+  const specAlpha = Math.max(0, Math.min(0.99, workload.speculativeAcceptRate ?? 0.75));
+  const specExpectedTokens = specEnabled
+    ? computeSpeculativeExpectedTokens(specSteps, specAlpha)
+    : 1;
+
   const params = calculateParameters(model);
   const weightBytesPerElem = getPrecisionBytes(workload.weightPrecision, true);
-  const kvInfo = calculateKvPerTokenBytes(model, workload);
+  const kvInfo = calculateKvPerTokenBytes(model, workload, totalSeqLen);
+  const hybrid = getHybridLayerCounts(model);
 
   // 1. VRAM Breakdown
   const nonRoutedParams = params.totalParams - params.routedExpertParams;
   const weightsTotalBytes = params.totalParams * weightBytesPerElem;
-  // Non-routed weights sharded across TP * PP; routed MoE experts sharded across EP * PP (or TP * PP when EP=1)
   const expertShard = model.isMoE ? Math.max(tp, ep) : tp;
   const weightsPerGpuBytes =
     (nonRoutedParams / (tp * pp) + params.routedExpertParams / (expertShard * pp)) *
     weightBytesPerElem;
 
-  const kvCacheTotalBytes = B * totalSeqLen * kvInfo.totalBytes;
-  const kvCachePerGpuBytes = B * totalSeqLen * kvInfo.perGpuBytes;
+  // KV Cache VRAM (with Prefix Caching CoW sharing across B > 1 requests!)
+  // For standard/MLA/SWA/Global layers, shared prefix tokens are stored ONCE across the batch instead of B times.
+  const fullSeqKv = calculateSequenceKvBytes(model, workload, totalSeqLen);
+  let savedKvTotalBytes = 0;
+  let savedKvPerGpuBytes = 0;
+  if (cachedPromptTokens > 0 && B > 1) {
+    // Only token-indexed KV layers benefit from CoW prefix block sharing; linear recurrent states are per-branch
+    const kvBytesElem = getPrecisionBytes(workload.kvPrecision, false);
+    const kvShardFactor = Math.min(tp, Math.max(1, model.numKeyValueHeads));
+    let shareablePerTokTotal = 0;
+    let shareablePerTokPerGpu = 0;
 
-  // Peak temporary activation buffer during prefill (chunked to max 8192 tokens if huge to reflect vLLM/SGLang chunked prefill)
-  const effectiveActTokens = Math.min(B * Sin, Math.max(B * 512, 8192));
+    if (model.attentionType === 'mla') {
+      shareablePerTokTotal = model.numLayers * (model.kvLoraRank + model.qkRopeHeadDim) * kvBytesElem;
+      shareablePerTokPerGpu = workload.mlaDpAttention
+        ? shareablePerTokTotal / (tp * pp)
+        : shareablePerTokTotal / pp;
+    } else if (model.attentionType === 'hybrid_linear') {
+      shareablePerTokTotal =
+        hybrid.globalLayers * 2 * model.numKeyValueHeads * model.headDim * kvBytesElem;
+      shareablePerTokPerGpu = shareablePerTokTotal / (kvShardFactor * pp);
+    } else if (model.attentionType === 'hybrid_swa') {
+      const effectiveCachedSwa = Math.min(cachedPromptTokens, hybrid.slidingWindow);
+      const perLayer = 2 * model.numKeyValueHeads * model.headDim * kvBytesElem;
+      const shareableTotal =
+        (hybrid.globalLayers * cachedPromptTokens + hybrid.swaLayers * effectiveCachedSwa) *
+        perLayer;
+      savedKvTotalBytes = (B - 1) * shareableTotal;
+      savedKvPerGpuBytes = savedKvTotalBytes / (kvShardFactor * pp);
+    } else {
+      shareablePerTokTotal =
+        model.numLayers * 2 * model.numKeyValueHeads * model.headDim * kvBytesElem;
+      shareablePerTokPerGpu = shareablePerTokTotal / (kvShardFactor * pp);
+    }
+
+    if (model.attentionType !== 'hybrid_swa') {
+      savedKvTotalBytes = (B - 1) * cachedPromptTokens * shareablePerTokTotal;
+      savedKvPerGpuBytes = (B - 1) * cachedPromptTokens * shareablePerTokPerGpu;
+    }
+  }
+
+  const kvCacheTotalBytes = Math.max(0, B * fullSeqKv.totalBytes - savedKvTotalBytes);
+  const kvCachePerGpuBytes = Math.max(0, B * fullSeqKv.perGpuBytes - savedKvPerGpuBytes);
+
+  // Peak temporary activation buffer during prefill (chunked to max 8192 tokens if huge)
+  const effectiveActTokens = Math.min(B * uncachedPromptTokens, Math.max(B * 512, 8192));
   const actBytesPerElem = 2; // BF16 activations
-  // Roughly ~6 * h working buffers per token (QKV, MLP gate/up, residual) sharded across TP
   const activationsPerGpuBytes =
     (effectiveActTokens * model.hiddenSize * 6 * actBytesPerElem) / tp;
 
@@ -290,18 +447,32 @@ export function calculateInference(
   const utilizationPct = (totalUsedPerGpuGB / Math.max(0.1, hw.vramGB)) * 100;
   const isOOM = totalUsedPerGpuGB > hw.vramGB;
 
-  // Max batch size & max context that fit in remaining VRAM (after weights + overhead + baseline activations)
   const vramAvailableForKvGB = Math.max(
     0,
     hw.vramGB - weightsPerGpuGB - runtimeOverheadGB - Math.min(activationsPerGpuGB, 2.0)
   );
-  const kvPerRequestPerGpuGB = (totalSeqLen * kvInfo.perGpuBytes) / GIB;
+  const kvPerRequestPerGpuGB = fullSeqKv.perGpuBytes / GIB;
+  const incrementalKvPerReqGB =
+    B > 1 && savedKvPerGpuBytes > 0
+      ? Math.max(1e-9, (fullSeqKv.perGpuBytes - savedKvPerGpuBytes / (B - 1)) / GIB)
+      : kvPerRequestPerGpuGB;
   const maxBatchSizeFit =
-    kvPerRequestPerGpuGB > 0 ? Math.floor(vramAvailableForKvGB / kvPerRequestPerGpuGB) : 0;
+    kvPerRequestPerGpuGB <= 0
+      ? 0
+      : vramAvailableForKvGB < kvPerRequestPerGpuGB
+      ? 0
+      : 1 + Math.floor((vramAvailableForKvGB - kvPerRequestPerGpuGB) / Math.max(1e-9, incrementalKvPerReqGB));
 
+  // For hybrid_linear, if globalLayers === 0, context can grow unbounded in O(1) VRAM
   const kvPerBatchTokenPerGpuGB = (B * kvInfo.perGpuBytes) / GIB;
   const maxContextLenFit =
-    kvPerBatchTokenPerGpuGB > 0 ? Math.floor(vramAvailableForKvGB / kvPerBatchTokenPerGpuGB) : 0;
+    model.attentionType === 'hybrid_linear' && hybrid.globalLayers === 0
+      ? vramAvailableForKvGB >= kvCachePerGpuGB
+        ? 1_048_576
+        : 0
+      : kvPerBatchTokenPerGpuGB > 0
+      ? Math.floor(vramAvailableForKvGB / kvPerBatchTokenPerGpuGB)
+      : 0;
 
   const vram: VramBreakdown = {
     weightsPerGpuGB,
@@ -318,7 +489,7 @@ export function calculateInference(
     kvCacheTotalGB: kvCacheTotalBytes / GIB,
     kvPerTokenBytes: kvInfo.totalBytes,
     kvPerTokenPerGpuBytes: kvInfo.perGpuBytes,
-    kvPerRequestMB: (totalSeqLen * kvInfo.totalBytes) / (1024 ** 2),
+    kvPerRequestMB: fullSeqKv.totalBytes / 1024 ** 2,
     maxBatchSizeFit,
     maxContextLenFit,
   };
@@ -337,52 +508,104 @@ export function calculateInference(
   const effectiveBandwidthTBps = peakBandwidthTBps * memEff;
   const hardwareRidgePoint = effectiveTflopsPerGpu / Math.max(1e-6, effectiveBandwidthTBps);
 
-  // Helper to compute metrics for Prefill or Decode
-  const computePhase = (phase: 'prefill' | 'decode', batchOverride?: number, ctxOverride?: number): PhaseMetrics => {
-    const batch = batchOverride ?? B;
-    const prefillTokens = batch * Sin;
-    const stepTokens = phase === 'prefill' ? prefillTokens : batch;
-    const ctxLen = ctxOverride ?? decodeContextLen;
+  // Core phase evaluator (supports Prefix Caching on Prefill and Speculative Verification tokens on Decode)
+  const computePhase = (
+    phase: 'prefill' | 'decode',
+    opts?: {
+      batchOverride?: number;
+      ctxOverride?: number;
+      ignorePrefixCache?: boolean;
+      verifyTokensPerSeq?: number; // 1 for standard decode, K+1 for speculative verify
+    }
+  ): PhaseMetrics => {
+    const batch = opts?.batchOverride ?? B;
+    const ctxLen = opts?.ctxOverride ?? decodeContextLen;
+    const verifyTok = phase === 'decode' ? Math.max(1, opts?.verifyTokensPerSeq ?? 1) : 1;
 
-    // Linear / GEMM FLOPs (cluster total across all active parameters, excl. embedding lookup which is gather)
+    const effCached = phase === 'prefill' && !opts?.ignorePrefixCache ? cachedPromptTokens : 0;
+    const effUncached = phase === 'prefill' ? Math.max(1, Sin - effCached) : 0;
+
+    const stepTokens = phase === 'prefill' ? batch * effUncached : batch * verifyTok;
+
+    // Linear / GEMM FLOPs
     const activeMatmulParams = params.activeParamsPerToken - model.vocabSize * model.hiddenSize;
     const totalLinearFlops = 2 * activeMatmulParams * stepTokens;
 
-    // Attention FLOPs (QK^T + PV)
+    // Attention FLOPs (QK^T + PV or Linear Recurrent Update)
     let totalAttnFlops = 0;
     if (phase === 'prefill') {
+      // Causal trapezoid area: effUncached * effCached + 0.5 * effUncached^2 (equals 0.5 * Sin^2 when effCached=0)
+      const causalPairs = effUncached * effCached + 0.5 * effUncached * effUncached;
       if (model.attentionType === 'mla') {
-        // Causal attention: 0.5 * 2 * (d_nope + d_R) * S^2 + 0.5 * 2 * d_v * S^2
         totalAttnFlops =
           model.numLayers *
           batch *
           model.numAttentionHeads *
           (model.qkNopeHeadDim + model.qkRopeHeadDim + model.vHeadDim) *
-          Sin *
-          Sin;
+          (2 * causalPairs);
+      } else if (model.attentionType === 'hybrid_swa') {
+        const swaPairs = effUncached * Math.min(Sin, hybrid.slidingWindow) * 0.5 +
+          Math.max(0, effUncached * Math.min(effCached, hybrid.slidingWindow));
+        const clampedSwaPairs = Math.min(causalPairs, swaPairs);
+        const globalFlops =
+          4 * hybrid.globalLayers * batch * model.numAttentionHeads * model.headDim * causalPairs;
+        const swaFlops =
+          4 * hybrid.swaLayers * batch * model.numAttentionHeads * model.headDim * clampedSwaPairs;
+        totalAttnFlops = globalFlops + swaFlops;
+      } else if (model.attentionType === 'hybrid_linear') {
+        const globalFlops =
+          4 * hybrid.globalLayers * batch * model.numAttentionHeads * model.headDim * causalPairs;
+        // Linear/GLA chunkwise prefill is O(S * d_h * d_state) instead of O(S^2)
+        const linearFlops =
+          4 *
+          hybrid.linearLayers *
+          batch *
+          model.numAttentionHeads *
+          model.headDim *
+          hybrid.linearStateDim *
+          effUncached;
+        totalAttnFlops = globalFlops + linearFlops;
       } else {
-        // Causal mask halves full 4 * n_q * d_h * S^2 to 2 * n_q * d_h * S^2
         totalAttnFlops =
-          2 * model.numLayers * batch * model.numAttentionHeads * model.headDim * Sin * Sin;
+          4 * model.numLayers * batch * model.numAttentionHeads * model.headDim * causalPairs;
       }
     } else {
-      // Decode: 1 query token attending to ctxLen cached tokens
+      // Decode (or Speculative Verify of `verifyTok` tokens attending to ctxLen)
       if (model.attentionType === 'mla') {
-        // Absorbed MLA matrix form: Q_absorbed * C_KV^T (d_c + d_R) + attn * C_KV (d_c)
         totalAttnFlops =
           2 *
           model.numLayers *
           batch *
+          verifyTok *
           model.numAttentionHeads *
           (2 * model.kvLoraRank + model.qkRopeHeadDim) *
           ctxLen;
+      } else if (model.attentionType === 'hybrid_swa') {
+        const swaCtx = Math.min(ctxLen, hybrid.slidingWindow);
+        const globalFlops =
+          4 * hybrid.globalLayers * batch * verifyTok * model.numAttentionHeads * model.headDim * ctxLen;
+        const swaFlops =
+          4 * hybrid.swaLayers * batch * verifyTok * model.numAttentionHeads * model.headDim * swaCtx;
+        totalAttnFlops = globalFlops + swaFlops;
+      } else if (model.attentionType === 'hybrid_linear') {
+        const globalFlops =
+          4 * hybrid.globalLayers * batch * verifyTok * model.numAttentionHeads * model.headDim * ctxLen;
+        // Recurrent state update S_t = alpha * S_{t-1} + k_t v_t^T, y_t = q_t^T S_t: 4 * n_q * d_h * d_state per token (O(1) in ctxLen!)
+        const linearFlops =
+          4 *
+          hybrid.linearLayers *
+          batch *
+          verifyTok *
+          model.numAttentionHeads *
+          model.headDim *
+          hybrid.linearStateDim;
+        totalAttnFlops = globalFlops + linearFlops;
       } else {
         totalAttnFlops =
-          4 * model.numLayers * batch * model.numAttentionHeads * model.headDim * ctxLen;
+          4 * model.numLayers * batch * verifyTok * model.numAttentionHeads * model.headDim * ctxLen;
       }
     }
 
-    // Per-GPU FLOPs (distributed across totalGpus for balanced pipeline / tensor / expert parallel)
     const linearFlopsPerGpu = totalLinearFlops / totalGpus;
     const attentionFlopsPerGpu = totalAttnFlops / totalGpus;
     const totalFlopsPerGpu = linearFlopsPerGpu + attentionFlopsPerGpu;
@@ -392,12 +615,10 @@ export function calculateInference(
       ? computeExpectedActiveExperts(model.numRoutedExperts, model.numActiveExperts, stepTokens)
       : 1;
 
-    // Weight bytes read per GPU per step
     const activeRoutedFraction =
       model.isMoE && model.numRoutedExperts > 0
         ? expectedActiveExperts / model.numRoutedExperts
         : 1;
-    // Embedding lookup only reads touched rows (tiny), LM head read once
     const nonRoutedReadParams =
       params.totalParams - params.routedExpertParams - model.vocabSize * model.hiddenSize;
     const weightBytesPerGpu =
@@ -408,14 +629,38 @@ export function calculateInference(
     // KV Cache HBM traffic per GPU per step
     let kvBytesPerGpu = 0;
     if (phase === 'prefill') {
-      // Prefill writes KV cache once for B * Sin tokens (FlashAttention keeps scores in SRAM)
-      kvBytesPerGpu = batch * Sin * kvInfo.perGpuBytes;
+      const prefillKv = calculateKvPerTokenBytes(model, workload, Sin);
+      // Write uncached KV tokens + read cached prefix KV if prefix caching hit > 0
+      kvBytesPerGpu = batch * (effUncached + effCached) * prefillKv.perGpuBytes;
     } else {
-      // Decode reads entire KV cache for B * ctxLen tokens + writes B new tokens
-      kvBytesPerGpu = batch * (ctxLen + 1) * kvInfo.perGpuBytes;
+      // Decode reads KV/state once for all `verifyTok` queries + writes `verifyTok` new KV tokens
+      const decodeKvSeq = calculateSequenceKvBytes(model, workload, ctxLen);
+      const kvBytesElem = getPrecisionBytes(workload.kvPrecision, false);
+      const kvShardFactor = Math.min(tp, Math.max(1, model.numKeyValueHeads));
+      let writeNewKvPerTokPerGpu = kvInfo.perGpuBytes;
+      if (model.attentionType === 'hybrid_linear') {
+        // Linear layers update fixed state (read + write state); global layers append 1 token
+        const globalWritePerTok =
+          (hybrid.globalLayers * 2 * model.numKeyValueHeads * model.headDim * kvBytesElem) /
+          (kvShardFactor * pp);
+        const linearStatePerGpu =
+          (hybrid.linearLayers *
+            model.numAttentionHeads *
+            model.headDim *
+            hybrid.linearStateDim *
+            kvBytesElem) /
+          (tp * pp);
+        kvBytesPerGpu = batch * (decodeKvSeq.perGpuBytes + verifyTok * globalWritePerTok + linearStatePerGpu);
+      } else {
+        if (model.attentionType === 'hybrid_swa') {
+          writeNewKvPerTokPerGpu =
+            (model.numLayers * 2 * model.numKeyValueHeads * model.headDim * kvBytesElem) /
+            (kvShardFactor * pp);
+        }
+        kvBytesPerGpu = batch * (decodeKvSeq.perGpuBytes + verifyTok * writeNewKvPerTokPerGpu);
+      }
     }
 
-    // Activation HBM traffic (residual stream read/write across layers)
     const activationBytesPerGpu =
       (2 * (model.numLayers / pp) * stepTokens * model.hiddenSize * actBytesPerElem) / tp;
 
@@ -436,8 +681,6 @@ export function calculateInference(
     const memoryTimeMs = (totalBytesPerGpu / (effectiveBandwidthTBps * 1e12)) * 1000;
     const commTimeMs = estimateTpCommTimeMs(model, hw, tp, pp, stepTokens);
 
-    // Roofline step time (overlap compute & memory, add TP communication overhead; for PP>1 single microbatch latency spans PP stages,
-    // while per-GPU compute/memory is already divided by PP, so latency for a full forward pass across PP stages scales by PP for single batch)
     const perGpuCoreMs = Math.max(computeTimeMs, memoryTimeMs) + commTimeMs;
     const stepTimeMs = perGpuCoreMs * pp;
 
@@ -446,7 +689,6 @@ export function calculateInference(
     const achievedBandwidthTBps =
       totalBytesPerGpu / ((Math.max(computeTimeMs, memoryTimeMs) / 1000) * 1e12);
 
-    // Throughput: for PP, pipeline fills across microbatches; here we report effective throughput based on per-step latency
     const throughputTokPerSec = stepTimeMs > 0 ? (stepTokens / (stepTimeMs / 1000)) * pp : 0;
     const perUserTokPerSec =
       phase === 'decode' ? (stepTimeMs > 0 ? 1000 / stepTimeMs : 0) : throughputTokPerSec / batch;
@@ -478,18 +720,84 @@ export function calculateInference(
     };
   };
 
+  // Prefill (with & without Prefix Caching for exact speedup summary)
   const prefill = computePhase('prefill');
-  const decode = computePhase('decode');
+  const prefillBaseline =
+    cachedPromptTokens > 0
+      ? computePhase('prefill', { ignorePrefixCache: true })
+      : prefill;
+
+  const prefixCache: PrefixCacheSummary = {
+    hitPct: prefixHitPct,
+    cachedPromptTokens,
+    uncachedPromptTokens,
+    baselineTtftMs: prefillBaseline.stepTimeMs,
+    effectiveTtftMs: prefill.stepTimeMs,
+    ttftSpeedup:
+      prefill.stepTimeMs > 0 ? prefillBaseline.stepTimeMs / prefill.stepTimeMs : 1,
+    savedKvPerGpuGB: savedKvPerGpuBytes / GIB,
+  };
+
+  // Decode (Baseline 1-token vs Speculative Decoding / MTP verification)
+  const decodeBaseline = computePhase('decode', { verifyTokensPerSeq: 1 });
+  let decode = decodeBaseline;
+  let speculative: SpeculativeSummary = {
+    enabled: false,
+    draftSteps: specSteps,
+    acceptRate: specAlpha,
+    expectedTokensPerStep: 1,
+    verifyStepMs: decodeBaseline.stepTimeMs,
+    baselineTpotMs: decodeBaseline.stepTimeMs,
+    effectiveTpotMs: decodeBaseline.stepTimeMs,
+    speedupVsBaseline: 1,
+  };
+
+  if (specEnabled) {
+    const verifyPass = computePhase('decode', { verifyTokensPerSeq: specSteps + 1 });
+    // Lightweight MTP / EAGLE draft head overhead (~3.5% per draft step)
+    const draftOverheadMul = 1 + 0.035 * specSteps;
+    const verifyStepMs = verifyPass.stepTimeMs * draftOverheadMul;
+    const effectiveTpotMs = verifyStepMs / Math.max(1, specExpectedTokens);
+    const effectiveThroughput =
+      effectiveTpotMs > 0 ? ((B * 1000) / effectiveTpotMs) * pp : 0;
+    const effectivePerUser = effectiveTpotMs > 0 ? 1000 / effectiveTpotMs : 0;
+    const speedup =
+      effectiveTpotMs > 0 ? decodeBaseline.stepTimeMs / effectiveTpotMs : 1;
+
+    decode = {
+      ...verifyPass,
+      computeTimeMs: (verifyPass.computeTimeMs * draftOverheadMul) / specExpectedTokens,
+      memoryTimeMs: (verifyPass.memoryTimeMs * draftOverheadMul) / specExpectedTokens,
+      commTimeMs: (verifyPass.commTimeMs * draftOverheadMul) / specExpectedTokens,
+      stepTimeMs: effectiveTpotMs,
+      throughputTokPerSec: effectiveThroughput,
+      perUserTokPerSec: effectivePerUser,
+    };
+
+    speculative = {
+      enabled: true,
+      draftSteps: specSteps,
+      acceptRate: specAlpha,
+      expectedTokensPerStep: specExpectedTokens,
+      verifyStepMs,
+      baselineTpotMs: decodeBaseline.stepTimeMs,
+      effectiveTpotMs,
+      speedupVsBaseline: speedup,
+    };
+  }
 
   // Numerically find critical batch size B* where Decode AI >= hardwareRidgePoint
+  const verifyTokensForSweep = specEnabled ? specSteps + 1 : 1;
   let criticalBatchSize = 1;
   if (decode.arithmeticIntensity >= hardwareRidgePoint) {
-    // Search downwards / binary search in [1, B]
     let lo = 1;
     let hi = B;
     while (lo < hi) {
       const mid = Math.floor((lo + hi) / 2);
-      if (computePhase('decode', mid).arithmeticIntensity >= hardwareRidgePoint) {
+      if (
+        computePhase('decode', { batchOverride: mid, verifyTokensPerSeq: verifyTokensForSweep })
+          .arithmeticIntensity >= hardwareRidgePoint
+      ) {
         hi = mid;
       } else {
         lo = mid + 1;
@@ -497,15 +805,20 @@ export function calculateInference(
     }
     criticalBatchSize = lo;
   } else {
-    // Search upwards up to 65536
     let lo = B;
     let hi = 65536;
-    if (computePhase('decode', hi).arithmeticIntensity < hardwareRidgePoint) {
+    if (
+      computePhase('decode', { batchOverride: hi, verifyTokensPerSeq: verifyTokensForSweep })
+        .arithmeticIntensity < hardwareRidgePoint
+    ) {
       criticalBatchSize = Infinity;
     } else {
       while (lo < hi) {
         const mid = Math.floor((lo + hi) / 2);
-        if (computePhase('decode', mid).arithmeticIntensity >= hardwareRidgePoint) {
+        if (
+          computePhase('decode', { batchOverride: mid, verifyTokensPerSeq: verifyTokensForSweep })
+            .arithmeticIntensity >= hardwareRidgePoint
+        ) {
           hi = mid;
         } else {
           lo = mid + 1;
@@ -523,7 +836,10 @@ export function calculateInference(
       en: `OOM: Single-GPU VRAM (${totalUsedPerGpuGB.toFixed(1)} GB) exceeds ${hw.vramGB} GB limit by ${(totalUsedPerGpuGB - hw.vramGB).toFixed(1)} GB. Increase TP/PP/EP, quantize weights/KV, or reduce batch/context.`,
     });
   }
-  if (model.attentionType === 'gqa' && tp > model.numKeyValueHeads) {
+  if (
+    (model.attentionType === 'gqa' || model.attentionType === 'hybrid_swa') &&
+    tp > model.numKeyValueHeads
+  ) {
     warnings.push({
       zh: `TP (${tp}) > KV 头数 (${model.numKeyValueHeads})：每个 KV 头会在 ${Math.ceil(tp / model.numKeyValueHeads)} 张卡上冗余复制，单卡 KV Cache 不再随 TP 线性减少。`,
       en: `TP (${tp}) > KV Heads (${model.numKeyValueHeads}): KV cache is replicated across ${Math.ceil(tp / model.numKeyValueHeads)}x ranks per KV head.`,
@@ -533,6 +849,12 @@ export function calculateInference(
     warnings.push({
       zh: `MLA 在 TP=${tp} 且未开启 DP-Attention 时，压缩后的潜在 KV 向量会在每张 TP 卡上完整复制一份。`,
       en: `MLA with TP=${tp} without DP-Attention replicates compressed KV cache on every TP rank.`,
+    });
+  }
+  if (specEnabled && speculative.speedupVsBaseline < 1.02) {
+    warnings.push({
+      zh: `当前已接近或进入算力瓶颈区（或接受率 α 偏低），Speculative / MTP 验证 ${specSteps + 1} 个 Token 的额外算力抵消了访存摊薄收益（净加速 ${speculative.speedupVsBaseline.toFixed(2)}×）。`,
+      en: `Near compute-bound regime (or low α): extra FLOPs for verifying ${specSteps + 1} tokens offset memory amortization (net ${speculative.speedupVsBaseline.toFixed(2)}×).`,
     });
   }
   if (
@@ -567,6 +889,8 @@ export function calculateInference(
     criticalBatchSize,
     decodeContextLen,
     totalSeqLen,
+    speculative,
+    prefixCache,
     warnings,
   };
 }

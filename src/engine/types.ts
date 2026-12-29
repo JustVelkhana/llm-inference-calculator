@@ -1,5 +1,5 @@
 export type PrecisionType = 'fp32' | 'bf16' | 'fp8' | 'int8' | 'int4' | 'fp4';
-export type AttentionType = 'gqa' | 'mla';
+export type AttentionType = 'gqa' | 'mla' | 'hybrid_swa' | 'hybrid_linear';
 export type BottleneckType = 'compute' | 'memory_weights' | 'memory_kv' | 'balanced';
 
 export interface HardwareSpec {
@@ -16,6 +16,8 @@ export interface HardwareSpec {
   tflopsFP4: number;
   /** Unidirectional interconnect bandwidth (GB/s) for TP/EP All-Reduce */
   interconnectGBps: number;
+  /** Reference cloud/market hourly price per GPU in USD (for $/1M token cost modeling) */
+  defaultHourlyCostUsd?: number;
   notes?: string;
 }
 
@@ -39,6 +41,12 @@ export interface ModelSpec {
   qkNopeHeadDim: number;
   qkRopeHeadDim: number;
   vHeadDim: number;
+  /** Hybrid SWA / Linear Attention parameters */
+  slidingWindowSize?: number;
+  /** Fraction of layers using full global softmax attention (0..1), e.g., 1/6 for Gemma-3 5:1, 0.25 for 3:1 Linear+Full */
+  globalAttnLayerRatio?: number;
+  /** Recurrent state dimension per head for linear/SSM layers (default = headDim) */
+  linearStateDim?: number;
   /** MoE specific parameters */
   isMoE: boolean;
   numRoutedExperts: number;
@@ -67,6 +75,14 @@ export interface WorkloadConfig {
   runtimeOverheadGB: number;
   /** Decode context evaluation point: 'average' (Sin + Sout/2) or 'peak' (Sin + Sout) */
   decodeContextMode: 'average' | 'peak';
+  /** Prefix Caching hit rate on prompt tokens (0..95%) */
+  prefixCacheHitPct?: number;
+  /** Speculative Decoding / DeepSeek MTP */
+  speculativeEnabled?: boolean;
+  /** Number of draft tokens K per verification step (1..8) */
+  speculativeSteps?: number;
+  /** Per-token acceptance rate alpha (0..1) */
+  speculativeAcceptRate?: number;
 }
 
 export interface ParamBreakdown {
@@ -135,6 +151,27 @@ export interface PhaseMetrics {
   expectedActiveExperts: number;
 }
 
+export interface SpeculativeSummary {
+  enabled: boolean;
+  draftSteps: number;
+  acceptRate: number;
+  expectedTokensPerStep: number;
+  verifyStepMs: number;
+  baselineTpotMs: number;
+  effectiveTpotMs: number;
+  speedupVsBaseline: number;
+}
+
+export interface PrefixCacheSummary {
+  hitPct: number;
+  cachedPromptTokens: number;
+  uncachedPromptTokens: number;
+  baselineTtftMs: number;
+  effectiveTtftMs: number;
+  ttftSpeedup: number;
+  savedKvPerGpuGB: number;
+}
+
 export interface CalculationResult {
   params: ParamBreakdown;
   vram: VramBreakdown;
@@ -150,6 +187,8 @@ export interface CalculationResult {
   criticalBatchSize: number;
   decodeContextLen: number;
   totalSeqLen: number;
+  speculative: SpeculativeSummary;
+  prefixCache: PrefixCacheSummary;
   warnings: { zh: string; en: string }[];
 }
 

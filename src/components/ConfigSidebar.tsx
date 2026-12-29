@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { ChevronDown, ChevronRight, SlidersHorizontal } from 'lucide-react';
+import { ChevronDown, ChevronRight, FileJson, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { computeSpeculativeExpectedTokens } from '../engine/calculator';
 import { HARDWARE_PRESETS, MODEL_PRESETS } from '../engine/presets';
-import { HardwareSpec, ModelSpec, PrecisionType, WorkloadConfig } from '../engine/types';
+import { AttentionType, HardwareSpec, ModelSpec, PrecisionType, WorkloadConfig } from '../engine/types';
 import { Lang, TEXT } from '../i18n';
 
 interface ConfigSidebarProps {
@@ -11,6 +12,7 @@ interface ConfigSidebarProps {
   setModel: (m: ModelSpec) => void;
   workload: WorkloadConfig;
   setWorkload: (w: WorkloadConfig) => void;
+  onOpenHfImport: () => void;
   lang: Lang;
 }
 
@@ -46,11 +48,15 @@ export const ConfigSidebar: React.FC<ConfigSidebarProps> = ({
   setModel,
   workload,
   setWorkload,
+  onOpenHfImport,
   lang,
 }) => {
   const t = TEXT[lang];
   const [showHwCustom, setShowHwCustom] = useState(false);
   const [showModelCustom, setShowModelCustom] = useState(false);
+  const [showFrontierOpt, setShowFrontierOpt] = useState(
+    () => Boolean(workload.speculativeEnabled) || (workload.prefixCacheHitPct ?? 0) > 0
+  );
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [isDraggingBatch, setIsDraggingBatch] = useState(false);
   const [batchText, setBatchText] = useState(String(workload.batchSize));
@@ -304,8 +310,18 @@ export const ConfigSidebar: React.FC<ConfigSidebarProps> = ({
         </div>
 
         <div className="space-y-3">
-          <label className="block">
-            <span className="mb-1 block text-xs text-slate-500">{t.modelPreset}</span>
+          <div>
+            <div className="mb-1 flex items-center justify-between">
+              <span className="text-xs text-slate-500">{t.modelPreset}</span>
+              <button
+                type="button"
+                onClick={onOpenHfImport}
+                className="flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50/70 px-2 py-0.5 text-[11px] font-medium text-blue-700 transition hover:bg-blue-100"
+              >
+                <FileJson className="h-3 w-3" />
+                {lang === 'zh' ? 'HF config 导入' : 'HF Import'}
+              </button>
+            </div>
             <select
               value={MODEL_PRESETS.some((m) => m.id === model.id) ? model.id : 'custom'}
               onChange={(e) => {
@@ -324,10 +340,10 @@ export const ConfigSidebar: React.FC<ConfigSidebarProps> = ({
                 </optgroup>
               ))}
               {!MODEL_PRESETS.some((m) => m.id === model.id) && (
-                <option value="custom">Custom Model</option>
+                <option value="custom">{model.name || 'Custom Model'}</option>
               )}
             </select>
-          </label>
+          </div>
 
           {model.attentionType === 'mla' && workload.tpSize > 1 && (
             <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-600">
@@ -355,33 +371,76 @@ export const ConfigSidebar: React.FC<ConfigSidebarProps> = ({
 
           {showModelCustom && (
             <div className="space-y-3 border-t border-slate-100 pt-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs text-slate-500">{t.attnType}</span>
-                <div className="flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px]">
-                  <button
-                    type="button"
-                    onClick={() => updateModel({ attentionType: 'gqa' })}
-                    className={`rounded-md px-2.5 py-0.5 font-medium transition ${
-                      model.attentionType === 'gqa'
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-500'
-                    }`}
-                  >
-                    GQA / MHA
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => updateModel({ attentionType: 'mla' })}
-                    className={`rounded-md px-2.5 py-0.5 font-medium transition ${
-                      model.attentionType === 'mla'
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-500'
-                    }`}
-                  >
-                    MLA
-                  </button>
+              <div>
+                <span className="mb-1.5 block text-xs text-slate-500">{t.attnType}</span>
+                <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1 text-[11px]">
+                  {(
+                    [
+                      { id: 'gqa', zh: 'GQA / MHA', en: 'GQA / MHA' },
+                      { id: 'mla', zh: 'DeepSeek MLA', en: 'DeepSeek MLA' },
+                      { id: 'hybrid_swa', zh: 'SWA 滑动窗口', en: 'Hybrid SWA' },
+                      { id: 'hybrid_linear', zh: '线性/GLA 混合', en: 'Hybrid Linear' },
+                    ] as { id: AttentionType; zh: string; en: string }[]
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => updateModel({ attentionType: opt.id })}
+                      className={`rounded-md px-2 py-1 font-medium transition ${
+                        model.attentionType === opt.id
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-500 hover:text-slate-800'
+                      }`}
+                    >
+                      {lang === 'zh' ? opt.zh : opt.en}
+                    </button>
+                  ))}
                 </div>
               </div>
+
+              {model.attentionType === 'hybrid_swa' && (
+                <div className="grid grid-cols-2 gap-2 rounded-lg border border-blue-100 bg-blue-50/40 p-2.5">
+                  <NumberInput
+                    label={lang === 'zh' ? '滑动窗口 W' : 'Window Size W'}
+                    value={model.slidingWindowSize ?? 1024}
+                    min={64}
+                    step={256}
+                    onChange={(v) => updateModel({ slidingWindowSize: Math.max(64, Math.round(v)) })}
+                  />
+                  <NumberInput
+                    label={lang === 'zh' ? '全局层占比 (%)' : 'Global Layer (%)'}
+                    value={Math.round((model.globalAttnLayerRatio ?? 1 / 6) * 100)}
+                    min={0}
+                    max={100}
+                    step={5}
+                    onChange={(v) =>
+                      updateModel({ globalAttnLayerRatio: Math.max(0, Math.min(1, v / 100)) })
+                    }
+                  />
+                </div>
+              )}
+
+              {model.attentionType === 'hybrid_linear' && (
+                <div className="grid grid-cols-2 gap-2 rounded-lg border border-teal-100 bg-teal-50/40 p-2.5">
+                  <NumberInput
+                    label={lang === 'zh' ? 'Full Attn 占比 (%)' : 'Full Attn (%)'}
+                    value={Math.round((model.globalAttnLayerRatio ?? 0.25) * 100)}
+                    min={0}
+                    max={100}
+                    step={5}
+                    onChange={(v) =>
+                      updateModel({ globalAttnLayerRatio: Math.max(0, Math.min(1, v / 100)) })
+                    }
+                  />
+                  <NumberInput
+                    label={lang === 'zh' ? '线性状态维度 d_s' : 'Linear State Dim'}
+                    value={model.linearStateDim ?? model.headDim}
+                    min={16}
+                    step={16}
+                    onChange={(v) => updateModel({ linearStateDim: Math.max(16, Math.round(v)) })}
+                  />
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-2">
                 <NumberInput
@@ -403,7 +462,7 @@ export const ConfigSidebar: React.FC<ConfigSidebarProps> = ({
                   min={1}
                   onChange={(v) => updateModel({ numAttentionHeads: Math.max(1, Math.round(v)) })}
                 />
-                {model.attentionType === 'gqa' ? (
+                {model.attentionType !== 'mla' ? (
                   <>
                     <NumberInput
                       label={t.kvHeads}
@@ -710,6 +769,107 @@ export const ConfigSidebar: React.FC<ConfigSidebarProps> = ({
               </select>
             </label>
           </div>
+
+          {/* Frontier Optimizations: Speculative Decoding / MTP & Prefix Caching */}
+          <button
+            type="button"
+            onClick={() => setShowFrontierOpt((v) => !v)}
+            className="flex w-full items-center justify-between rounded-lg border border-indigo-100 bg-indigo-50/50 px-2.5 py-1.5 text-xs font-medium text-indigo-800 transition hover:bg-indigo-50"
+          >
+            <span className="flex items-center gap-1.5">
+              <Sparkles className="h-3.5 w-3.5 text-indigo-600" />
+              {lang === 'zh' ? '前沿加速 (MTP / Prefix Cache)' : 'Frontier Opts (MTP / Prefix)'}
+            </span>
+            <span className="flex items-center gap-1">
+              {(workload.speculativeEnabled || (workload.prefixCacheHitPct ?? 0) > 0) && (
+                <span className="rounded bg-indigo-600 px-1.5 py-0.2 text-[10px] text-white">
+                  ON
+                </span>
+              )}
+              {showFrontierOpt ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+            </span>
+          </button>
+
+          {showFrontierOpt && (
+            <div className="space-y-3 rounded-lg border border-indigo-100 bg-indigo-50/25 p-3">
+              {/* Prefix Caching */}
+              <div>
+                <div className="mb-1 flex items-center justify-between text-xs">
+                  <span className="text-slate-600">
+                    {lang === 'zh' ? 'Prefix Cache 命中率' : 'Prefix Cache Hit Rate'}
+                  </span>
+                  <span className="font-semibold text-teal-700 tabular-nums">
+                    {workload.prefixCacheHitPct ?? 0}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={95}
+                  step={5}
+                  value={workload.prefixCacheHitPct ?? 0}
+                  onChange={(e) =>
+                    updateWorkload({ prefixCacheHitPct: parseInt(e.target.value, 10) || 0 })
+                  }
+                  className="h-1.5 w-full cursor-pointer accent-teal-600"
+                />
+              </div>
+
+              {/* Speculative Decoding / MTP */}
+              <div className="border-t border-indigo-100 pt-2.5">
+                <label className="flex cursor-pointer items-center justify-between text-xs">
+                  <span className="font-medium text-slate-700">
+                    {lang === 'zh' ? '投机解码 / DeepSeek MTP' : 'Speculative / DeepSeek MTP'}
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(workload.speculativeEnabled)}
+                    onChange={(e) => updateWorkload({ speculativeEnabled: e.target.checked })}
+                    className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                </label>
+
+                {workload.speculativeEnabled && (
+                  <div className="mt-2.5 space-y-2">
+                    <div className="grid grid-cols-2 gap-2">
+                      <NumberInput
+                        label={lang === 'zh' ? '预测步数 K' : 'Draft Steps K'}
+                        value={workload.speculativeSteps ?? 3}
+                        min={1}
+                        max={8}
+                        step={1}
+                        onChange={(v) =>
+                          updateWorkload({ speculativeSteps: Math.max(1, Math.min(8, Math.round(v))) })
+                        }
+                      />
+                      <NumberInput
+                        label={lang === 'zh' ? '接受率 α' : 'Accept Rate α'}
+                        value={workload.speculativeAcceptRate ?? 0.75}
+                        min={0.1}
+                        max={0.99}
+                        step={0.05}
+                        onChange={(v) =>
+                          updateWorkload({
+                            speculativeAcceptRate: Math.max(0.1, Math.min(0.99, v)),
+                          })
+                        }
+                      />
+                    </div>
+                    <div className="flex items-center justify-between rounded bg-white/80 px-2 py-1 text-[11px] text-indigo-700 tabular-nums">
+                      <span>{lang === 'zh' ? '期望每步产出 E[tok]' : 'Expected E[tok]/step'}</span>
+                      <strong>
+                        {computeSpeculativeExpectedTokens(
+                          workload.speculativeSteps ?? 3,
+                          workload.speculativeAcceptRate ?? 0.75
+                        ).toFixed(2)}{' '}
+                        tok
+                      </strong>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
           <button
             type="button"
